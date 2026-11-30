@@ -4,15 +4,23 @@ from itertools import count, cycle
 from typing import Any
 
 import pytest
+import time_machine
 from django.core.management import call_command
 from django.db import connection
 from django.test import Client
 from django.test.utils import CaptureQueriesContext
 
 from apps.api.management.commands import measure_api
-from tests.api.conftest import Runs
+from tests.api.conftest import Runs, taipei
 
 pytestmark = pytest.mark.django_db
+
+
+@pytest.fixture(autouse=True)
+def inside_the_calendar() -> Iterator[None]:
+    """The pages read today's session, so the clock stays inside the November test calendar."""
+    with time_machine.travel(taipei(2026, 11, 2, 8)):
+        yield
 
 
 def ticks(durations: list[float]) -> Iterator[float]:
