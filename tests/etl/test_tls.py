@@ -3,6 +3,7 @@ import ssl
 import requests
 from django.conf import settings
 from requests.adapters import HTTPAdapter
+from urllib3.util.ssl_ import create_urllib3_context
 
 from apps.etl.adapters.mops import MopsClient, MopsSummaryClient
 from apps.etl.ratelimit import RateLimit, RateLimiter
@@ -20,7 +21,7 @@ def limiter() -> RateLimiter:
 
 
 def test_the_fallback_context_keeps_the_default_ciphers_first_and_adds_rsa_key_exchange() -> None:
-    default = tls12_names(ssl.create_default_context())
+    default = tls12_names(create_urllib3_context())
     names = tls12_names(rsa_fallback_context())
     assert not set(RSA_KEY_EXCHANGE) & set(default)
     assert names == [*default, *RSA_KEY_EXCHANGE]
@@ -30,7 +31,18 @@ def test_the_fallback_context_still_verifies_the_server_on_tls_12_or_later() -> 
     context = rsa_fallback_context()
     assert context.verify_mode == ssl.CERT_REQUIRED
     assert context.check_hostname
+    assert not context.hostname_checks_common_name
     assert context.minimum_version == ssl.TLSVersion.TLSv1_2
+
+
+def test_the_fallback_context_is_otherwise_the_one_requests_would_build() -> None:
+    context, usual = rsa_fallback_context(), create_urllib3_context()
+    assert context.options == usual.options
+    assert (
+        context.cert_store_stats()
+        == usual.cert_store_stats()
+        == {"x509": 0, "crl": 0, "x509_ca": 0}
+    )
 
 
 def test_the_fallback_adapter_hands_its_context_to_every_pool() -> None:
