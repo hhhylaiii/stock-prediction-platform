@@ -11,7 +11,6 @@ RSA_KEY_EXCHANGE = ("AES256-GCM-SHA384", "AES128-GCM-SHA256")
 def rsa_fallback_context() -> ssl.SSLContext:
     """The default verifying context, with TLS 1.2 RSA key exchange offered after its own."""
     context = ssl.create_default_context()
-    context.minimum_version = ssl.TLSVersion.TLSv1_2
     default = [c["name"] for c in context.get_ciphers() if c["protocol"] == "TLSv1.2"]
     context.set_ciphers(":".join(["@SECLEVEL=2", *default, *RSA_KEY_EXCHANGE]))
     return context
