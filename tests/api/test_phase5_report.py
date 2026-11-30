@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+import time_machine
 from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.db import DatabaseError, connection, transaction
@@ -21,7 +22,7 @@ from apps.api.status import StatusView
 from apps.etl.models import DataQualityLog
 from apps.market.models import StockMaster
 from apps.research.models import FeatureDaily, ModelRun, Prediction, PredictionContrib
-from tests.api.conftest import OCT_30, Runs, add_bars, add_predictions, seed_market
+from tests.api.conftest import OCT_30, Runs, add_bars, add_predictions, seed_market, taipei
 
 pytestmark = pytest.mark.django_db
 
@@ -60,6 +61,13 @@ HELD_RANK = (
 )
 URL = "http://127.0.0.1:8000"
 NOV_2 = date(2026, 11, 2)
+
+
+@pytest.fixture(autouse=True)
+def inside_the_calendar() -> Iterator[None]:
+    """The pages read today's session, so the clock stays inside the November test calendar."""
+    with time_machine.travel(taipei(2026, 11, 2, 8)):
+        yield
 
 
 @pytest.fixture
