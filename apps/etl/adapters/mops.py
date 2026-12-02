@@ -77,6 +77,7 @@ from apps.etl.statement_summary import (
     previous_period,
     statement_rows,
 )
+from apps.etl.tls import RsaFallbackAdapter
 from apps.etl.viewer_history import viewer_frame, viewer_periods
 from apps.market.calendar import TradingDays
 from apps.market.models import FinancialStatement, FinType, StockMaster
@@ -179,6 +180,17 @@ class MopsSummaryClient(SourceClient):
     label = "mopsov.twse.com.tw"
     raw_model = RawMops
     min_interval = MOPS_MIN_INTERVAL
+
+    def __init__(
+        self,
+        limiter: RateLimiter,
+        base_url: str,
+        timeout: float,
+        session: requests.Session | None = None,
+    ) -> None:
+        """Only this host's URLs may fall back to RSA key exchange; other hosts keep the default."""
+        super().__init__(limiter, base_url, timeout, session)
+        self.session.mount(f"{self.base_url}/", RsaFallbackAdapter())
 
     @classmethod
     def build(
