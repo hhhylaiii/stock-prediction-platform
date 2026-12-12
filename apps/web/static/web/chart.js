@@ -2,8 +2,6 @@
   'use strict';
 
   const PAGE = 1000;
-  const DAY_MS = 86400000;
-  const TAIPEI_MS = 8 * 3600000;
   const MIN_SPACE = 1;
   const MAX_SPACE = 50;
   const RIGHT_GAP = 16;
@@ -22,53 +20,7 @@
   const lineStyle = color => ({ style: 'solid', smooth: false, size: 1, dashedValue: [2, 2], color: color });
 
   const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  const tsOf = iso => Date.UTC(Number(iso.slice(0, 4)), Number(iso.slice(5, 7)) - 1, Number(iso.slice(8, 10))) - TAIPEI_MS;
-  const isoOf = ts => new Date(ts + TAIPEI_MS).toISOString().slice(0, 10);
-  const weekOf = iso => { const t = tsOf(iso) + TAIPEI_MS; return isoOf(t - ((new Date(t).getUTCDay() + 6) % 7) * DAY_MS - TAIPEI_MS); };
-  const KEY = { day: iso => iso, week: weekOf, month: iso => iso.slice(0, 7) };
-
-  function toBar(row, basis, anchor) {
-    const scale = basis === 'adjusted' ? row.adj_factor / anchor : 1;
-    const close = row.close * scale;
-    const open = (row.open === null ? row.close : row.open) * scale;
-    const high = Math.max(row.high === null ? -Infinity : row.high * scale, open, close);
-    const low = Math.min(row.low === null ? Infinity : row.low * scale, open, close);
-    return { timestamp: tsOf(row.date), date: row.date, last: row.date, open: open, high: high, low: low, close: close, volume: row.volume / 1000, turnover: row.turnover, factor: row.adj_factor };
-  }
-
-  function aggregate(bars, period) {
-    if (period === 'day') return bars;
-    const out = [];
-    let key = null;
-    bars.forEach(bar => {
-      const k = KEY[period](bar.date);
-      const top = out[out.length - 1];
-      if (k !== key) { out.push(Object.assign({}, bar)); key = k; return; }
-      top.high = Math.max(top.high, bar.high);
-      top.low = Math.min(top.low, bar.low);
-      top.close = bar.close;
-      top.last = bar.date;
-      top.volume += bar.volume;
-      top.turnover += bar.turnover;
-      top.factor = bar.factor;
-    });
-    return out;
-  }
-
-  function series(rows, opts) {
-    const bars = aggregate(rows.map(row => toBar(row, opts.basis, opts.anchor)), opts.period);
-    return opts.more && opts.period !== 'day' ? bars.slice(1) : bars;
-  }
-
-  function rangeStart(range, lastIso, firstIso) {
-    const [y, m, d] = [Number(lastIso.slice(0, 4)), Number(lastIso.slice(5, 7)), Number(lastIso.slice(8, 10))];
-    const back = { '1m': [0, 1], '3m': [0, 3], '6m': [0, 6], '1y': [1, 0], '5y': [5, 0] }[range];
-    if (range === 'all') return firstIso;
-    if (range === 'ytd') return lastIso.slice(0, 4) + '-01-01';
-    const [ty, tm] = [y - back[0], m - 1 - back[1]];
-    const days = new Date(Date.UTC(ty, tm + 1, 0)).getUTCDate();
-    return isoOf(Date.UTC(ty, tm, Math.min(d, days)) - TAIPEI_MS + DAY_MS);
-  }
+  const { isoOf, series, rangeStart } = global.TwpChartData;
 
   const STYLES = {
     grid: { horizontal: { color: COLOR.grid }, vertical: { show: false } },
@@ -125,6 +77,10 @@
 
   const CHIPS = global.TwpChips;
   const DRAW = global.TwpDraw;
+  const FC = global.TwpForecast;
+  const FAN_GROUP = 'twp-fan';
+  const PAST_GROUP = 'twp-past';
+  const COMPARE_COLOR = '#E3A2C2';
   const DRAW_GROUP = 'twp-draw';
   const EVENT_GROUP = 'twp-events';
   const EVENT_OVERLAY = 'twpEvent';
@@ -177,6 +133,30 @@
       needDefaultPointFigure: true,
       createPointFigures: ({ chart, overlay, coordinates }) => DRAW.measureFigures(coordinates, overlay.points, chart.getBarSpace().bar)
     });
+  }
+
+  let forecastRegistered = false;
+  function registerForecast(lib) {
+    if (forecastRegistered) return;
+    forecastRegistered = true;
+    lib.registerOverlay({
+      name: 'twpFan',
+      totalStep: 2,
+      needDefaultPointFigure: false,
+      createPointFigures: ({ chart, overlay, coordinates, yAxis }) => {
+        if (!coordinates.length || !yAxis) return [];
+        return FC.fanFigures(overlay.extendData, overlay.points[0].value, coordinates[0], chart.getBarSpace().bar, v => yAxis.convertToPixel(v));
+      }
+    });
+    lib.registerOverlay({
+      name: 'twpPast',
+      totalStep: 2,
+      needDefaultPointFigure: false,
+      createPointFigures: ({ coordinates }) => FC.pastFigures(coordinates[0])
+    });
+    const hidden = () => ({ style: 'solid', color: 'rgba(0,0,0,0)', size: 0 });
+    lib.registerIndicator({ name: 'TWP_FANRANGE', figures: [{ key: 'hi', type: 'line', styles: hidden }, { key: 'lo', type: 'line', styles: hidden }], calc: list => list.map(() => ({})) });
+    lib.registerIndicator({ name: 'TWP_COMPARE', precision: 2, figures: [{ key: 'cmp', title: '比較: ', type: 'line', styles: () => ({ style: 'solid', color: COMPARE_COLOR, size: 1.5 }) }], calc: list => list.map(() => ({})) });
   }
 
   let registered = false;
@@ -243,7 +223,7 @@
   const paneHtml = ind => '<div class="tech-bar">' + segHtml('tech-period', '週期', PERIODS, 'period') + segHtml('tech-kind', '圖型', KINDS, 'kind') +
     segHtml('tech-basis', '價格基準', BASES, 'basis') + '<button type="button" class="ghost" id="tech-log" aria-pressed="false">對數座標</button></div>' +
     '<div class="tech-bar">' + segHtml('tech-range', '範圍', RANGES, 'range') + '<button type="button" class="ghost" id="tech-latest">回到最新</button></div>' +
-    DRAW.barHtml() + indPanelHtml(ind) + '<div class="tech-info" id="tech-info"></div><div class="tech-legend" id="tech-legend"></div><p class="note" id="tech-chip-note" role="status" hidden></p><p class="note" id="tech-status" role="status">載入中…</p>' +
+    FC.barHtml() + DRAW.barHtml() + indPanelHtml(ind) + '<div class="tech-info" id="tech-info"></div><div class="tech-legend" id="tech-legend"></div><p class="note" id="tech-chip-note" role="status" hidden></p><p class="note" id="tech-status" role="status">載入中…</p>' +
     '<div class="tech-stage">' + DRAW.toolsHtml() + '<div class="tech-chart" id="tech-chart" data-state="loading"></div></div><p class="note" id="tech-basis-note"></p>';
 
   const fmt = (v, d) => v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
@@ -297,6 +277,75 @@
 
     registerChips(lib);
     registerDraw(lib);
+    registerForecast(lib);
+    let fanKey = '';
+    let comparing = null;
+    let compareFrom = -1;
+    const axisName = () => (comparing ? 'percentage' : opts.log ? 'logarithm' : 'normal');
+    const applyAxis = () => chart.overrideYAxis({ paneId: 'candle_pane', name: axisName() });
+    function applyCompare() {
+      const exists = chart.getIndicators({ id: 'fc-compare' }).length > 0;
+      if (!comparing) { if (exists) chart.removeIndicator({ id: 'fc-compare' }); return; }
+      const series = comparing.series;
+      compareFrom = chart.getVisibleRange().from;
+      const from = compareFrom;
+      const create = {
+        name: 'TWP_COMPARE', id: 'fc-compare', paneId: 'candle_pane',
+        calc: list => FC.scaled(FC.alignCloses(list, series), list.map(b => b.close), from).map(v => (v === null ? {} : { cmp: v }))
+      };
+      if (exists) chart.overrideIndicator(create);
+      else chart.createIndicator(create, true);
+    }
+    let compareFrame = 0;
+    chart.subscribeAction('onVisibleRangeChange', () => {
+      if (!comparing || compareFrame || chart.getVisibleRange().from === compareFrom) return;
+      compareFrame = global.requestAnimationFrame(() => { compareFrame = 0; if (!disposed) { applyCompare(); refresh(); } });
+    });
+    const fc = FC.controller({
+      pane: pane,
+      code: code,
+      api: global.TwpApi,
+      chunks: CHIPS.chunks,
+      period: () => opts.period,
+      basis: () => opts.basis,
+      span: () => (data.rows.length ? [data.rows[0].date, data.rows[data.rows.length - 1].date] : null),
+      publish: () => publish(),
+      snapshot: () => chart.getConvertPictureUrl(true, 'png', '#1B1B1A'),
+      fan: fan => {
+        chart.removeOverlay({ groupId: FAN_GROUP });
+        const list = chart.getDataList();
+        const anchor = fan ? list.find(b => b.date === fan.day) : null;
+        const base = fan ? list.find(b => b.date === fan.date) : null;
+        const on = Boolean(anchor && base);
+        const range = on ? FC.fanRange(fan, base.close) : null;
+        const create = { name: 'TWP_FANRANGE', id: 'fc-range', paneId: 'candle_pane', calc: rows => rows.map((r, i) => (range && i === rows.length - 1 ? range : {})) };
+        if (chart.getIndicators({ id: 'fc-range' }).length) chart.overrideIndicator(create);
+        else chart.createIndicator(create, true);
+        const key = on ? fan.h + '|' + fan.day : '';
+        if (key !== fanKey) {
+          fanKey = key;
+          chart.setOffsetRightDistance(on ? RIGHT_GAP + (fan.h + 1) * chart.getBarSpace().bar : RIGHT_GAP);
+        }
+        if (!on) return false;
+        chart.createOverlay({ name: 'twpFan', groupId: FAN_GROUP, lock: true, points: [{ timestamp: anchor.timestamp, value: base.close }], extendData: fan });
+        return true;
+      },
+      past: rows => {
+        chart.removeOverlay({ groupId: PAST_GROUP });
+        const list = chart.getDataList();
+        list.forEach((bar, i) => {
+          if (!FC.pastAt(rows, bar, i > 0 ? list[i - 1].last : null).length) return;
+          chart.createOverlay({ name: 'twpPast', groupId: PAST_GROUP, lock: true, points: [{ timestamp: bar.timestamp, value: bar.low }] });
+        });
+        publish();
+      },
+      compare: c => {
+        comparing = c;
+        applyCompare();
+        applyAxis();
+        refresh();
+      }
+    });
     const pointsOf = overlay => overlay.points.map(p => ({ t: p.timestamp, v: p.value }));
     const modeOf = s => (s.magnet ? 'strong_magnet' : 'normal');
     const draw = DRAW.controller({
@@ -351,7 +400,7 @@
       host.dataset.first = list.length ? list[0].date : '';
       host.dataset.from = list.length ? at(range.from).date : '';
       host.dataset.to = list.length ? at(range.to - 1).last : '';
-      host.dataset.indicators = chart.getIndicators().map(i => i.name + ':' + i.calcParams.join('/')).sort().join(',');
+      host.dataset.indicators = chart.getIndicators().filter(i => i.id.indexOf('fc-') !== 0).map(i => i.name + ':' + i.calcParams.join('/')).sort().join(',');
       const kd = chart.getIndicators({ id: 'ind-KDJ' })[0];
       host.dataset.kdLines = kd ? String(kd.figures.length) : '';
       host.dataset.chipPanes = chart.getIndicators().filter(i => i.id.indexOf('chip-') === 0).map(i => i.id.slice(5)).sort().join(',');
@@ -360,7 +409,20 @@
       host.dataset.eventTags = marks.map(mark => mark.extendData).join(',');
       host.dataset.eventDates = marks.map(mark => isoOf(mark.points[0].timestamp)).join(',');
       host.dataset.chipsFrom = store.from || '';
-      Object.assign(host.dataset, draw.dataset());
+      Object.assign(host.dataset, draw.dataset(), fc.dataset());
+      const fanMarks = chart.getOverlays({ groupId: FAN_GROUP });
+      host.dataset.fanMarks = String(fanMarks.length);
+      host.dataset.fanStart = fanMarks.length ? String(fanMarks[0].points[0].value) : '';
+      host.dataset.fanDay = fanMarks.length ? fanMarks[0].extendData.day : '';
+      host.dataset.pastMarks = String(chart.getOverlays({ groupId: PAST_GROUP }).length);
+      const cmp = comparing ? chart.getIndicators({ id: 'fc-compare' })[0] : null;
+      const cmpPct = n => {
+        const value = cmp && cmp.result[n] ? cmp.result[n].cmp : undefined;
+        const base = list[Math.max(0, range.from)];
+        return typeof value === 'number' && base ? String(Math.round((value / base.close - 1) * 1e4) / 100) : '';
+      };
+      host.dataset.compareFirst = cmp ? cmpPct(Math.max(0, range.from)) : '';
+      host.dataset.compareLast = cmp ? cmpPct(list.length - 1) : '';
       const drawn = chart.getOverlays({ groupId: DRAW_GROUP });
       host.dataset.drawingsShown = String(drawn.filter(o => o.visible).length);
       host.dataset.drawingsLocked = String(drawn.filter(o => o.lock).length);
@@ -425,13 +487,24 @@
       });
     }
 
+    function compareLegendHtml(list, i) {
+      const cmp = comparing ? chart.getIndicators({ id: 'fc-compare' })[0] : null;
+      if (!cmp) return '';
+      const base = list[Math.max(0, chart.getVisibleRange().from)];
+      const value = cmp.result[i] ? cmp.result[i].cmp : undefined;
+      const text = v => (typeof v === 'number' && base ? FC.pct(v / base.close - 1) : '—');
+      return '<span data-legend="compare"><i>比較（自畫面第一根起）</i><span data-key="本股">本股 <b>' + text(list[i].close) + '</b></span>' +
+        '<span data-key="' + esc(comparing.name) + '">' + esc(comparing.name) + ' <b style="color:' + COMPARE_COLOR + '">' + text(value) + '</b></span></span>';
+    }
+
     function showInfo(index) {
       const list = chart.getDataList();
       const i = index === undefined ? list.length - 1 : index;
       const events = list[i] ? eventsAt(list, i) : [];
       info.innerHTML = infoHtml(list[i], list[i - 1], opts.period, opts.basis) +
-        events.map(event => '<span class="tech-ev" data-event-kind="' + esc(event.kind) + '">' + esc(CHIPS.eventText(event)) + '</span>').join('');
-      legend.innerHTML = list.length ? legendHtml(i) + (list[i] ? chipLegendHtml(i) : '') : '';
+        events.map(event => '<span class="tech-ev" data-event-kind="' + esc(event.kind) + '">' + esc(CHIPS.eventText(event)) + '</span>').join('') +
+        (list[i] ? fc.pastAt(list[i], i > 0 ? list[i - 1].last : null).map(text => '<span class="tech-past">' + esc(text) + '</span>').join('') : '');
+      legend.innerHTML = list.length ? legendHtml(i) + (list[i] ? chipLegendHtml(i) + compareLegendHtml(list, i) : '') : '';
     }
 
     function applyChip(p) {
@@ -597,6 +670,7 @@
           show(bars.length ? '' : '這檔股票沒有成交資料。', false);
           basisNote();
           draw.paint();
+          fc.bars();
           drawEvents();
           ensureChips();
         } else if (params.type === 'forward') {
@@ -607,6 +681,7 @@
           const bars = built().filter(bar => !oldest || bar.timestamp < oldest.timestamp);
           params.callback(bars, { forward: more(), backward: false });
           if (hover !== undefined) hover += bars.length;
+          fc.bars();
           drawEvents();
           ensureChips();
         } else {
@@ -676,7 +751,7 @@
       else if (b.dataset.basis) { opts.basis = b.dataset.basis; opts.range = ''; reset(); }
       else if (b.dataset.kind) { opts.kind = b.dataset.kind; applyKind(); publish(); }
       else if (b.dataset.range) pickRange(b.dataset.range);
-      else if (b.id === 'tech-log') { opts.log = !opts.log; chart.overrideYAxis({ paneId: 'candle_pane', name: opts.log ? 'logarithm' : 'normal' }); publish(); }
+      else if (b.id === 'tech-log') { opts.log = !opts.log; applyAxis(); publish(); }
       else if (b.id === 'tech-latest') chart.scrollToRealTime(200);
       else if (b.id === 'tech-ind-reset') {
         ind = defaultInd();
@@ -758,10 +833,11 @@
     reset();
     chart.setDataLoader({ getBars: getBars });
     publish();
+    fc.start();
 
     return {
       show: () => chart.resize(),
-      destroy: () => { disposed = true; draw.destroy(); generation += 1; if (watcher) watcher.disconnect(); lib.dispose(host); }
+      destroy: () => { disposed = true; draw.destroy(); fc.destroy(); generation += 1; if (watcher) watcher.disconnect(); lib.dispose(host); }
     };
   }
 
