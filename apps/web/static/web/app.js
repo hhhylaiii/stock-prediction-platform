@@ -107,7 +107,7 @@
     return out;
   }
 
-  const state = { h: DEFAULT_HORIZON, picked: false, ranked: [], mkt: 'all', q: '', ordering: 'rank', shownOrder: 'rank', orderable: null, watchOnly: false, intervalHeld: false, watch: new Set(), stock: '2330', chart: 'candle', stockToken: 0, featureToken: 0, todayToken: 0, ruleOf: new Map(), shownH: null, holding: null, holdingShown: null, routeToken: 0, statusToken: 0, page: 1, watchCache: null };
+  const state = { h: DEFAULT_HORIZON, picked: false, ranked: [], mkt: 'all', q: '', ordering: 'rank', shownOrder: 'rank', orderable: null, watchOnly: false, intervalHeld: false, watch: new Set(), stock: '2330', chart: 'candle', stockToken: 0, featureToken: 0, todayToken: 0, ruleOf: new Map(), shownH: null, holding: null, holdingShown: null, routeToken: 0, statusToken: 0, page: 1, watchCache: null, tech: null };
   try { const c = localStorage.getItem('twp-chart'); if (c === 'line' || c === 'candle') state.chart = c; } catch (e) { state.chart = 'candle'; }
   try { const w = JSON.parse(localStorage.getItem('twp-watch') || '[]'); if (Array.isArray(w)) w.filter(c => STOCK_CODE.test(c)).forEach(c => state.watch.add(c)); } catch (e) { state.watch.clear(); }
   function saveWatch() { try { localStorage.setItem('twp-watch', JSON.stringify([...state.watch])); } catch (e) { return; } }
@@ -685,10 +685,12 @@
       '<span class="tags">' + tags.map(t => '<span>' + esc(t) + '</span>').join('') + '</span></div>' + quoteHtml(s.quote) + '</div>' +
       '<div class="aside"><div class="kpi" id="stock-rank"><div class="l"></div><div class="v">—</div></div>' +
       '<button type="button" class="ghost" id="watch-btn" aria-pressed="' + watching + '" style="height:36px">' + (watching ? '已追蹤' : '加入追蹤') + '</button></div></div>' +
-      '<div class="section"><div class="sechead"><div class="control"><h2 id="chart-title"></h2>' +
+      '<div class="chart-tabs seg" role="tablist" aria-label="圖表" id="chart-tabs"><button type="button" role="tab" data-tab="forecast" aria-selected="true" aria-controls="forecast-pane">預測圖</button><button type="button" role="tab" data-tab="tech" aria-selected="false" aria-controls="tech-pane">技術線圖</button></div>' +
+      '<div class="section" id="forecast-pane" role="tabpanel"><div class="sechead"><div class="control"><h2 id="chart-title"></h2>' +
       '<div class="seg" role="group" aria-label="預測期間" id="stock-seg"><button type="button" data-sh="5">5 日</button><button type="button" data-sh="20">20 日</button></div><span class="faint small" id="stock-seg-hint"></span>' +
       '<div class="seg" role="group" aria-label="圖表類型" id="chart-seg"><button type="button" data-ct="candle" aria-pressed="' + (state.chart === 'candle') + '">K 線</button><button type="button" data-ct="line" aria-pressed="' + (state.chart === 'line') + '">收盤線</button></div></div>' +
       '<div class="legend" id="chart-legend"></div></div><div class="chart" id="price-chart"></div></div>' +
+      '<div class="section" id="tech-pane" role="tabpanel" hidden></div>' +
       '<div class="two"><section id="features"><h2>這次預測怎麼來的</h2><div class="body">' + loading + '</div></section>' +
       '<section id="forecasts"><h2>三類預測</h2><div class="body">' + loading + '</div></section></div>' +
       '<div class="section" id="history"><div class="sechead"><h2>過去對本股的 ' + HISTORY_HORIZON + ' 日預測，與實際結果</h2><span class="muted small"></span></div><div class="body">' + loading + '</div></div>';
@@ -829,8 +831,37 @@
     return { h: entry.horizon, day: entry.date, date: p.close_date, ret: p.ret_pred, band: band };
   }
 
+  function chartTab() {
+    try { return localStorage.getItem('twp-stock-tab') === 'tech' ? 'tech' : 'forecast'; } catch (e) { return 'forecast'; }
+  }
+
+  function dropTechChart() {
+    if (state.tech) state.tech.destroy();
+    state.tech = null;
+  }
+
+  function bindChartTabs(code) {
+    const tabs = [...document.querySelectorAll('#chart-tabs [data-tab]')];
+    const open = tab => {
+      tabs.forEach(b => b.setAttribute('aria-selected', String(b.dataset.tab === tab)));
+      document.getElementById('forecast-pane').hidden = tab !== 'forecast';
+      const pane = document.getElementById('tech-pane');
+      pane.hidden = tab !== 'tech';
+      if (tab !== 'tech') return;
+      if (state.tech) state.tech.show();
+      else if (window.TwpChart) state.tech = window.TwpChart.mount(pane, code);
+      else pane.innerHTML = errorBox({ message: '技術線圖的程式沒有載入，請重新整理頁面。' });
+    };
+    tabs.forEach(b => b.addEventListener('click', () => {
+      try { localStorage.setItem('twp-stock-tab', b.dataset.tab); } catch (e) { open(b.dataset.tab); return; }
+      open(b.dataset.tab);
+    }));
+    open(chartTab());
+  }
+
   async function renderStock(code) {
     const token = ++state.stockToken;
+    dropTechChart();
     if (!STOCK_CODE.test(code)) {
       showStockProblem(missingHtml(code));
       return;
@@ -852,6 +883,7 @@
     document.querySelector('[data-nav="stock"]').setAttribute('href', '#stock-' + encodeURIComponent(state.stock));
     stockEl.innerHTML = stockHtml(s);
     bindStockSearch();
+    bindChartTabs(s.stock_id);
     document.getElementById('watch-btn').addEventListener('click', e => {
       if (state.watch.has(s.stock_id)) state.watch.delete(s.stock_id); else state.watch.add(s.stock_id);
       saveWatch();

@@ -2,7 +2,13 @@ import pytest
 from django.test import Client
 
 VIEWS = ("view-today", "view-stock", "view-models")
-ASSETS = ("web/app.css", "web/api.js", "web/app.js")
+ASSETS = (
+    "web/app.css",
+    "web/api.js",
+    "web/app.js",
+    "web/chart.js",
+    "web/vendor/klinecharts-10.1.1.min.js",
+)
 
 
 def test_index_serves_the_three_hash_routed_views(client: Client) -> None:
