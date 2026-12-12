@@ -7,7 +7,13 @@ import pytest
 from playwright.sync_api import Locator, Page, expect
 from pytest_django.live_server_helper import LiveServer
 
-from apps.market.models import DailyChip, DividendEvent, MonthlyRevenue, WeeklyHolding
+from apps.market.models import (
+    DailyChip,
+    DailyValuation,
+    DividendEvent,
+    MonthlyRevenue,
+    WeeklyHolding,
+)
 from tests.api.conftest import add_bars, add_stock
 from tests.e2e.conftest import Seed
 from tests.e2e.test_stock_chart import chart, open_tech
@@ -94,9 +100,31 @@ def test_the_legend_shows_lots_and_a_dash_for_missing_values(
 
     expect(legend_value(page, "inst", "外資")).to_have_text("-1,234 張")
     expect(legend_value(page, "inst", "投信")).to_have_text("—")
-    expect(legend_value(page, "inst", "自營商")).to_have_text("2 張")
+    expect(legend_value(page, "inst", "自營商")).to_have_text("—")
     expect(legend_value(page, "margin", "融資")).to_have_text("5,000 張")
     expect(legend_value(page, "margin", "融券")).to_have_text("—")
+
+    DailyChip.objects.filter(stock_id="2317", date=chips.days[-1]).update(dealer_hedge_net=-500_000)
+    page.reload()
+
+    expect(legend_value(page, "inst", "自營商")).to_have_text("-498 張")
+
+
+def test_the_dividend_yield_is_shown_as_a_percentage(
+    page: Page, live_server: LiveServer, chips: Chips
+) -> None:
+    DailyValuation.objects.create(
+        stock_id="2317", date=chips.days[-1], pe=15.25, pb=1.8, dividend_yield=0.035
+    )
+    open_tech(page, live_server)
+    settings(page)
+
+    for key in ("pe", "pb", "yield"):
+        chip(page, key).click()
+
+    expect(legend_value(page, "yield", "殖利率")).to_have_text("3.50%")
+    expect(legend_value(page, "pe", "本益比")).to_have_text("15.25")
+    expect(legend_value(page, "pb", "淨值比")).to_have_text("1.80")
 
 
 def test_week_bars_add_up_the_daily_flows(
@@ -165,15 +193,65 @@ def test_event_marks_follow_their_toggles_and_the_info_row_names_them(
     expect(page.locator("#tech-info [data-event-kind]")).to_have_count(0)
 
 
-def test_a_failed_chip_load_says_so_and_keeps_the_price_chart(
+def test_a_failed_chip_load_says_so_outside_the_settings_and_keeps_the_price_chart(
     page: Page, live_server: LiveServer, chips: Chips
 ) -> None:
     page.route("**/api/stocks/2317/chips*", lambda route: route.fulfill(status=500, body="down"))
-    open_tech(page, live_server)
-    settings(page)
+    page.goto(f"{live_server.url}/#stock-2317")
+    page.evaluate("localStorage.setItem('twp-chart-ind', JSON.stringify({chips: {inst: true}}))")
+    page.reload()
 
-    chip(page, "inst").click()
+    page.get_by_role("tab", name="技術線圖").click()
 
+    expect(page.locator("#tech-chip-note")).to_be_visible()
     expect(page.locator("#tech-chip-note")).to_contain_text("籌碼資料載入失敗")
+    expect(page.locator("#tech-ind")).not_to_have_attribute("open", "")
     expect(chart(page)).to_have_attribute("data-bars", str(COUNT))
     expect(legend_value(page, "inst", "外資")).to_have_text("—")
+
+
+def test_ex_rights_tags_and_texts_follow_the_amounts(
+    page: Page, live_server: LiveServer, chips: Chips
+) -> None:
+    for n, cash, stock in ((-20, "3", "0"), (-15, "0", "1"), (-10, "2", "0.5"), (-5, "0", "0")):
+        DividendEvent.objects.create(
+            stock_id="2317",
+            ex_date=chips.days[n],
+            cash_dividend=Decimal(cash),
+            stock_dividend=Decimal(stock),
+            adj_factor=0.95,
+        )
+    open_tech(page, live_server)
+
+    expect(chart(page)).to_have_attribute("data-event-tags", "息,權,權,權")
+    texts = page.evaluate(
+        "[[3, 0], [0, 1], [2, 0.5], [0, 0]].map(([c, s]) => TwpChips.eventText("
+        "{kind: 'ex_dividend', cash_dividend: c, stock_dividend: s}))"
+    )
+    assert texts == [
+        "除息 現金 3 元",
+        "除權 股票 1 元",
+        "除權息 現金 2 元、股票 0.5 元",
+        "除權（減資或分割）",
+    ]
+
+
+def test_reset_brings_back_the_ex_dividend_marks_without_a_reload(
+    page: Page, live_server: LiveServer, chips: Chips
+) -> None:
+    DividendEvent.objects.create(
+        stock_id="2317", ex_date=chips.days[-1], cash_dividend=Decimal("1"), adj_factor=0.99
+    )
+    page.goto(f"{live_server.url}/#stock-2317")
+    page.evaluate(
+        "localStorage.setItem('twp-chart-ind', JSON.stringify({events: {ex_dividend: false}}))"
+    )
+    page.reload()
+    page.get_by_role("tab", name="技術線圖").click()
+    expect(chart(page)).to_have_attribute("data-state", "ready")
+    expect(chart(page)).to_have_attribute("data-event-marks", "0")
+    settings(page)
+
+    page.locator("#tech-ind-reset").click()
+
+    expect(chart(page)).to_have_attribute("data-event-marks", "1")

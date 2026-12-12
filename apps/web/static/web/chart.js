@@ -151,7 +151,7 @@
   }
 
   function eventTag(event) {
-    if (event.kind === 'ex_dividend') return event.stock_dividend ? '權' : '息';
+    if (event.kind === 'ex_dividend') return event.cash_dividend && !event.stock_dividend ? '息' : '權';
     if (event.kind === 'disposition') return '處';
     return CHIPS.eventGroup(event.kind).tag;
   }
@@ -209,7 +209,6 @@
   const checkHtml = (attr, key, label, on) => '<label><input type="checkbox" data-' + attr + '="' + key + '"' + (on ? ' checked' : '') + '> ' + label + '</label>';
   const chipPanelHtml = ind => '<div class="tech-ind-row tech-ind-group"><span>籌碼副圖（最多 ' + CHIPS.MAX_PANES + ' 個）</span>' +
     CHIPS.PANES.map(p => checkHtml('chip', p.key, p.label, ind.chips[p.key])).join('') + '</div>' +
-    '<p class="note" id="tech-chip-note" role="status" hidden></p>' +
     '<div class="tech-ind-row tech-ind-group"><span>事件標記</span>' + CHIPS.EVENTS.map(e => checkHtml('event', e.key, e.label, ind.events[e.key])).join('') + '</div>';
   const indPanelHtml = ind => '<details class="tech-ind" id="tech-ind"><summary>指標設定</summary>' + INDICATORS.map(d => indRowHtml(d, ind)).join('') +
     chipPanelHtml(ind) + '<button type="button" class="ghost" id="tech-ind-reset">恢復預設</button></details>';
@@ -221,7 +220,7 @@
   const paneHtml = ind => '<div class="tech-bar">' + segHtml('tech-period', '週期', PERIODS, 'period') + segHtml('tech-kind', '圖型', KINDS, 'kind') +
     segHtml('tech-basis', '價格基準', BASES, 'basis') + '<button type="button" class="ghost" id="tech-log" aria-pressed="false">對數座標</button></div>' +
     '<div class="tech-bar">' + segHtml('tech-range', '範圍', RANGES, 'range') + '<button type="button" class="ghost" id="tech-latest">回到最新</button></div>' +
-    indPanelHtml(ind) + '<div class="tech-info" id="tech-info"></div><div class="tech-legend" id="tech-legend"></div><p class="note" id="tech-status" role="status">載入中…</p>' +
+    indPanelHtml(ind) + '<div class="tech-info" id="tech-info"></div><div class="tech-legend" id="tech-legend"></div><p class="note" id="tech-chip-note" role="status" hidden></p><p class="note" id="tech-status" role="status">載入中…</p>' +
     '<div class="tech-chart" id="tech-chart" data-state="loading"></div><p class="note" id="tech-basis-note"></p>';
 
   const fmt = (v, d) => v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
@@ -297,7 +296,9 @@
       const kd = chart.getIndicators({ id: 'ind-KDJ' })[0];
       host.dataset.kdLines = kd ? String(kd.figures.length) : '';
       host.dataset.chipPanes = chart.getIndicators().filter(i => i.id.indexOf('chip-') === 0).map(i => i.id.slice(5)).sort().join(',');
-      host.dataset.eventMarks = String(chart.getOverlays({ groupId: EVENT_GROUP }).length);
+      const marks = chart.getOverlays({ groupId: EVENT_GROUP });
+      host.dataset.eventMarks = String(marks.length);
+      host.dataset.eventTags = marks.map(mark => mark.extendData).join(',');
       const main = chart.getSize('candle_pane', 'main');
       host.dataset.mainHeight = main ? String(Math.round(main.height)) : '';
       pane.querySelectorAll('button[data-period]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.period === opts.period)));
@@ -318,9 +319,20 @@
       }).join('');
     }
 
+    function firstRowFrom(day) {
+      let low = 0, high = data.rows.length;
+      while (low < high) {
+        const mid = (low + high) >> 1;
+        if (data.rows[mid].date < day) low = mid + 1; else high = mid;
+      }
+      return low;
+    }
+
     function daysOf(bar) {
       if (opts.period === 'day' || bar.last === bar.date) return [bar.date];
-      return data.rows.filter(row => row.date >= bar.date && row.date <= bar.last).map(row => row.date);
+      const days = [];
+      for (let i = firstRowFrom(bar.date); i < data.rows.length && data.rows[i].date <= bar.last; i += 1) days.push(data.rows[i].date);
+      return days;
     }
 
     const holderWeeks = () => [...store.holders.values()].sort((a, b) => (a.data_date < b.data_date ? -1 : 1));
@@ -331,8 +343,10 @@
       return CHIPS.PANES.filter(p => ind.chips[p.key]).map(p => {
         const values = CHIPS.paneValues(p, daysOf(bar), source);
         const week = values.week ? '<span class="faint">集保 ' + esc(values.week.data_date) + '，' + esc(values.week.publish_date) + ' 公布</span>' : '';
-        return '<span data-legend="chip-' + p.key + '"><i>' + esc(p.label) + '</i>' + p.figures.map(([key, label], n) =>
-          '<span data-key="' + esc(label) + '">' + esc(label) + ' <b style="color:' + LINE_COLORS[n % LINE_COLORS.length] + '">' + chipText(p.unit, values[key]) + '</b></span>').join('') + week + '</span>';
+        let line = 0;
+        const colorOf = type => type === 'bar' ? COLOR.ink2 : LINE_COLORS[(line++) % LINE_COLORS.length];
+        return '<span data-legend="chip-' + p.key + '"><i>' + esc(p.label) + '</i>' + p.figures.map(([key, label, type]) =>
+          '<span data-key="' + esc(label) + '">' + esc(label) + ' <b style="color:' + colorOf(type) + '">' + chipText(p.unit, values[key]) + '</b></span>').join('') + week + '</span>';
       }).join('');
     }
 
@@ -369,10 +383,19 @@
     function drawEvents() {
       chart.removeOverlay({ groupId: EVENT_GROUP });
       const list = chart.getDataList();
+      const shown = [...store.events.values()].filter(event => {
+        const group = CHIPS.eventGroup(event.kind);
+        return group && ind.events[group.key];
+      }).sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+      let next = 0;
       list.forEach((bar, i) => {
-        const tags = [...new Set(eventsAt(list, i).map(eventTag))];
-        if (!tags.length) return;
-        chart.createOverlay({ name: EVENT_OVERLAY, groupId: EVENT_GROUP, lock: true, points: [{ timestamp: bar.timestamp, value: bar.high }], extendData: tags.join('') });
+        const tags = new Set();
+        while (next < shown.length && shown[next].date <= bar.last) {
+          if (i > 0 || shown[next].date >= bar.date) tags.add(eventTag(shown[next]));
+          next += 1;
+        }
+        if (!tags.size) return;
+        chart.createOverlay({ name: EVENT_OVERLAY, groupId: EVENT_GROUP, lock: true, points: [{ timestamp: bar.timestamp, value: bar.high }], extendData: [...tags].join('') });
       });
     }
 
@@ -589,6 +612,7 @@
         CHIPS.PANES.forEach(applyChip);
         chipNote('');
         drawEvents();
+        ensureChips();
         fitPanes();
         publish();
         refresh();

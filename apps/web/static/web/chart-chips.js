@@ -6,7 +6,8 @@
   const HOLDER_LEAD_DAYS = 14;
   const DAY_MS = 86400000;
   const lots = v => v === null || v === undefined ? null : v / 1000;
-  const plus = (a, b) => a === null && b === null ? null : (a || 0) + (b || 0);
+  const plus = (a, b) => a === null || a === undefined || b === null || b === undefined ? null : a + b;
+  const percent = v => v === null || v === undefined ? null : v * 100;
 
   const PANES = [
     { key: 'inst', label: '三大法人買賣超', source: 'chips', unit: 'lot', fold: 'sum', figures: [
@@ -27,7 +28,7 @@
     ] },
     { key: 'pe', label: '本益比', source: 'chips', unit: 'ratio', fold: 'last', figures: [['pe', '本益比', 'line', r => r.pe]] },
     { key: 'pb', label: '淨值比', source: 'chips', unit: 'ratio', fold: 'last', figures: [['pb', '淨值比', 'line', r => r.pb]] },
-    { key: 'yield', label: '殖利率', source: 'chips', unit: 'pct', fold: 'last', figures: [['yield', '殖利率', 'line', r => r.dividend_yield]] }
+    { key: 'yield', label: '殖利率', source: 'chips', unit: 'pct', fold: 'last', figures: [['yield', '殖利率', 'line', r => percent(r.dividend_yield)]] }
   ];
 
   const EVENTS = [
@@ -70,7 +71,8 @@
       const parts = [];
       if (event.cash_dividend) parts.push('現金 ' + event.cash_dividend + ' 元');
       if (event.stock_dividend) parts.push('股票 ' + event.stock_dividend + ' 元');
-      return (event.stock_dividend ? '除權息' : event.cash_dividend ? '除息' : '除權（減資或分割）') + (parts.length ? ' ' + parts.join('、') : '');
+      const name = event.stock_dividend ? (event.cash_dividend ? '除權息' : '除權') : event.cash_dividend ? '除息' : '除權（減資或分割）';
+      return name + (parts.length ? ' ' + parts.join('、') : '');
     }
     if (event.kind === 'revenue') return event.period + ' 月營收公告';
     if (event.kind === 'statement') return event.period + ' 財報公告';
