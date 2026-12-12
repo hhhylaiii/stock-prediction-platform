@@ -81,19 +81,18 @@ def test_a_drawn_trend_line_survives_a_reload_and_undo_takes_it_back(
     assert first["t"] < second["t"]
     assert first["v"] < second["v"]
 
+    action(page, "復原").click()
+    expect(chart(page)).to_have_attribute("data-drawings", "0")
+    assert stored(page)["items"] == []
+    action(page, "重做").click()
+    expect(chart(page)).to_have_attribute("data-drawings", "1")
+
     page.reload()
     page.get_by_role("tab", name="技術線圖").click()
+
     expect(chart(page)).to_have_attribute("data-drawings-shown", "1")
-    expect(action(page, "復原")).to_be_disabled()
-
-    line_at(page, (0.3, 0.6), (0.5, 0.5))
-    expect(chart(page)).to_have_attribute("data-drawings", "2")
-    action(page, "復原").click()
-
-    expect(chart(page)).to_have_attribute("data-drawings", "1")
     assert [entry["id"] for entry in stored(page)["items"]] == [saved["id"]]
-    action(page, "重做").click()
-    expect(chart(page)).to_have_attribute("data-drawings", "2")
+    expect(action(page, "復原")).to_be_disabled()
 
 
 def test_export_then_import_gives_back_the_same_drawings(
@@ -249,3 +248,131 @@ def test_dragging_a_line_moves_it_and_undo_puts_it_back(
     action(page, "復原").click()
     expect(action(page, "重做")).to_be_enabled()
     assert stored(page)["items"][0]["points"] == drawn
+
+
+def drag(page: Page, fx: float, fy: float, dy: float) -> None:
+    box = chart_box(page)
+    x, y = box["x"] + box["width"] * fx, box["y"] + box["height"] * fy
+    page.mouse.move(x, y)
+    page.mouse.down()
+    page.mouse.move(x, y + dy, steps=8)
+    page.mouse.up()
+
+
+def test_a_selected_line_can_be_deleted_even_after_it_was_dragged(
+    page: Page, live_server: LiveServer, history: list[date]
+) -> None:
+    open_tech(page, live_server)
+    line_at(page, (0.3, 0.5), (0.7, 0.5))
+    expect(action(page, "刪除選取")).to_be_disabled()
+    box = chart_box(page)
+
+    page.mouse.click(box["x"] + box["width"] * 0.5, box["y"] + box["height"] * 0.5)
+    expect(action(page, "刪除選取")).to_be_enabled()
+    drag(page, 0.5, 0.5, -60)
+    expect(action(page, "復原")).to_be_enabled()
+    expect(action(page, "刪除選取")).to_be_enabled()
+    action(page, "刪除選取").click()
+
+    expect(chart(page)).to_have_attribute("data-drawings", "0")
+    action(page, "復原").click()
+    expect(chart(page)).to_have_attribute("data-drawings", "1")
+
+
+def test_locked_drawings_do_not_move_and_magnet_applies_to_them(
+    page: Page, live_server: LiveServer, history: list[date]
+) -> None:
+    open_tech(page, live_server)
+    line_at(page, (0.3, 0.5), (0.7, 0.5))
+    expect(chart(page)).to_have_attribute("data-drawings", "1")
+    drawn = stored(page)["items"][0]["points"]
+
+    action(page, "鎖定").click()
+    action(page, "磁吸").click()
+    expect(chart(page)).to_have_attribute("data-drawings-locked", "1")
+    expect(chart(page)).to_have_attribute("data-drawings-magnet", "1")
+    drag(page, 0.5, 0.5, -80)
+
+    expect(action(page, "復原")).to_be_enabled()
+    assert stored(page)["items"][0]["points"] == drawn
+    action(page, "復原").click()
+    expect(chart(page)).to_have_attribute("data-drawings", "0")
+
+
+def test_week_bars_show_drawings_locked(
+    page: Page, live_server: LiveServer, history: list[date]
+) -> None:
+    seed(page, live_server, {"v": 1, "items": [item("a")]})
+    expect(chart(page)).to_have_attribute("data-drawings-locked", "0")
+
+    page.locator("#tech-period [data-period=week]").click()
+
+    expect(chart(page)).to_have_attribute("data-period", "week")
+    expect(chart(page)).to_have_attribute("data-drawings-locked", "1")
+    page.locator("#tech-period [data-period=day]").click()
+    expect(chart(page)).to_have_attribute("data-drawings-locked", "0")
+
+
+@pytest.mark.parametrize(("label", "key"), [("矩形", "rect"), ("區間量測", "measure")])
+def test_the_rectangle_and_the_measure_are_saved_with_two_points(
+    page: Page, live_server: LiveServer, history: list[date], label: str, key: str
+) -> None:
+    open_tech(page, live_server)
+    box = chart_box(page)
+    tool(page, label).click()
+    for fx, fy in ((0.4, 0.6), (0.6, 0.3)):
+        x, y = box["x"] + box["width"] * fx, box["y"] + box["height"] * fy
+        page.mouse.move(x, y, steps=4)
+        page.mouse.click(x, y)
+
+    expect(chart(page)).to_have_attribute("data-drawings-shown", "1")
+    (saved,) = stored(page)["items"]
+    assert (saved["tool"], len(saved["points"])) == (key, 2)
+
+
+def test_picking_a_tool_while_hidden_shows_the_drawings_again(
+    page: Page, live_server: LiveServer, history: list[date]
+) -> None:
+    seed(page, live_server, {"v": 1, "items": [item("a")]})
+    action(page, "隱藏").click()
+    expect(action(page, "全部刪除")).to_be_disabled()
+
+    tool(page, "趨勢線").click()
+
+    expect(chart(page)).to_have_attribute("data-draw-hidden", "false")
+    expect(chart(page)).to_have_attribute("data-drawings-shown", "1")
+    expect(chart(page)).to_have_attribute("data-draw-tool", "segment")
+
+
+def test_a_change_in_another_tab_reloads_the_drawings(
+    page: Page, live_server: LiveServer, history: list[date]
+) -> None:
+    seed(page, live_server, {"v": 1, "items": [item("a")]})
+    other = page.context.new_page()
+    other.goto(f"{live_server.url}/#stock-2317")
+
+    other.evaluate(
+        "([key, text]) => localStorage.setItem(key, text)",
+        [KEY, json.dumps({"v": 1, "items": [item("a"), item("b")]})],
+    )
+
+    expect(chart(page)).to_have_attribute("data-drawings", "2")
+    expect(page.locator("#tech-draw-note")).to_contain_text("另一個分頁改了這檔的畫線")
+
+
+def test_a_long_brush_stroke_is_thinned_to_the_point_limit(
+    page: Page, live_server: LiveServer, history: list[date]
+) -> None:
+    open_tech(page, live_server)
+
+    lengths = page.evaluate(
+        "[10, 2000, 2001, 7000].map(n => TwpDraw.thin(Array.from({length: n}, (_, i) => i)))"
+        ".map(p => [p.length, p[0], p[p.length - 1]])"
+    )
+
+    assert [length <= 2000 for length, _, _ in lengths] == [True] * 4
+    assert lengths[0] == [10, 0, 9]
+    assert [last for _, _, last in lengths] == [9, 1999, 2000, 6999]
+    assert (
+        page.evaluate("new Set(TwpDraw.thin(Array.from({length: 2001}, (_, i) => i))).size") == 1001
+    )
