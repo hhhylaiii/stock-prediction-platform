@@ -14,6 +14,7 @@
   const CANDLE_TYPE = { candle: 'candle_solid', hollow: 'candle_up_stroke', ohlc: 'ohlc', line: 'area', area: 'area' };
   const COLOR = { up: '#E08E8A', down: '#4FAE97', flat: '#A3A19A', ink: '#ECEAE4', ink2: '#A3A19A', ink4: '#6B6A64', grid: '#262625', line: '#2E2E2B', model: '#7FA6D6' };
 
+  const DRAW_COLOR = '#D6B25E';
   const LINE_COLORS = ['#D6B25E', '#B48EAD', '#C9C7C0', '#8FBF9F', '#E3A2C2'];
   const PALETTES = { EMA: ['#E3A2C2', '#6FC2C9'], BOLL: ['#9A9890', '#E3C77F', '#9A9890'] };
   const SUB_HEIGHT = 72;
@@ -95,6 +96,13 @@
     xAxis: { axisLine: { color: COLOR.line }, tickLine: { color: COLOR.line }, tickText: { color: COLOR.ink2 } },
     yAxis: { axisLine: { color: COLOR.line }, tickLine: { color: COLOR.line }, tickText: { color: COLOR.ink2 } },
     separator: { size: SEPARATOR, color: COLOR.line },
+    overlay: {
+      point: { color: DRAW_COLOR, borderColor: 'rgba(214,178,94,.35)', activeColor: DRAW_COLOR, activeBorderColor: 'rgba(214,178,94,.35)' },
+      line: { color: DRAW_COLOR },
+      rect: { color: 'rgba(214,178,94,.12)', borderColor: DRAW_COLOR },
+      polygon: { color: 'rgba(214,178,94,.12)', borderColor: DRAW_COLOR },
+      text: { color: '#1B1B1A', backgroundColor: DRAW_COLOR, borderColor: DRAW_COLOR }
+    },
     crosshair: {
       horizontal: { line: { color: COLOR.ink4 }, text: { backgroundColor: '#33332F', borderColor: '#33332F', color: COLOR.ink } },
       vertical: { line: { color: COLOR.ink4 }, text: { backgroundColor: '#33332F', borderColor: '#33332F', color: COLOR.ink } }
@@ -116,6 +124,8 @@
   const validParam = (name, i, v) => typeof v === 'number' && (name === 'BOLL' && i === 1 ? v >= 0.5 && v <= 5 : Number.isInteger(v) && v >= 1 && v <= PARAM_MAX);
 
   const CHIPS = global.TwpChips;
+  const DRAW = global.TwpDraw;
+  const DRAW_GROUP = 'twp-draw';
   const EVENT_GROUP = 'twp-events';
   const EVENT_OVERLAY = 'twpEvent';
 
@@ -154,6 +164,19 @@
     if (event.kind === 'ex_dividend') return event.cash_dividend && !event.stock_dividend ? '息' : '權';
     if (event.kind === 'disposition') return '處';
     return CHIPS.eventGroup(event.kind).tag;
+  }
+
+  let drawRegistered = false;
+  function registerDraw(lib) {
+    if (drawRegistered) return;
+    drawRegistered = true;
+    lib.registerOverlay({ name: 'twpRect', totalStep: 3, needDefaultPointFigure: true, createPointFigures: ({ coordinates }) => DRAW.rectFigures(coordinates) });
+    lib.registerOverlay({
+      name: 'twpMeasure',
+      totalStep: 3,
+      needDefaultPointFigure: true,
+      createPointFigures: ({ chart, overlay, coordinates }) => DRAW.measureFigures(coordinates, overlay.points, chart.getBarSpace().bar)
+    });
   }
 
   let registered = false;
@@ -220,8 +243,8 @@
   const paneHtml = ind => '<div class="tech-bar">' + segHtml('tech-period', '週期', PERIODS, 'period') + segHtml('tech-kind', '圖型', KINDS, 'kind') +
     segHtml('tech-basis', '價格基準', BASES, 'basis') + '<button type="button" class="ghost" id="tech-log" aria-pressed="false">對數座標</button></div>' +
     '<div class="tech-bar">' + segHtml('tech-range', '範圍', RANGES, 'range') + '<button type="button" class="ghost" id="tech-latest">回到最新</button></div>' +
-    indPanelHtml(ind) + '<div class="tech-info" id="tech-info"></div><div class="tech-legend" id="tech-legend"></div><p class="note" id="tech-chip-note" role="status" hidden></p><p class="note" id="tech-status" role="status">載入中…</p>' +
-    '<div class="tech-chart" id="tech-chart" data-state="loading"></div><p class="note" id="tech-basis-note"></p>';
+    DRAW.barHtml() + indPanelHtml(ind) + '<div class="tech-info" id="tech-info"></div><div class="tech-legend" id="tech-legend"></div><p class="note" id="tech-chip-note" role="status" hidden></p><p class="note" id="tech-status" role="status">載入中…</p>' +
+    '<div class="tech-stage">' + DRAW.toolsHtml() + '<div class="tech-chart" id="tech-chart" data-state="loading"></div></div><p class="note" id="tech-basis-note"></p>';
 
   const fmt = (v, d) => v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
   const priceText = v => fmt(v, v >= 1000 ? 0 : 2);
@@ -273,6 +296,42 @@
     chart.setOffsetRightDistance(RIGHT_GAP);
 
     registerChips(lib);
+    registerDraw(lib);
+    const pointsOf = overlay => overlay.points.map(p => ({ t: p.timestamp, v: p.value }));
+    const modeOf = s => (s.magnet ? 'strong_magnet' : 'normal');
+    const draw = DRAW.controller({
+      pane: pane,
+      code: code,
+      lib: lib.version(),
+      basis: () => opts.basis,
+      adjustedTo: () => data.adjustedTo || '',
+      read: readStore,
+      write: (key, text) => global.localStorage.setItem(key, text),
+      publish: () => publish(),
+      render: (items, s) => {
+        chart.removeOverlay({ groupId: DRAW_GROUP });
+        items.forEach(item => chart.createOverlay({
+          id: item.id, groupId: DRAW_GROUP, name: DRAW.toolOf(item.tool).overlay, lock: s.locked || opts.period !== 'day', visible: !s.hidden, mode: modeOf(s), extendData: item.text,
+          points: item.points.map(p => ({ timestamp: p.t, value: p.v })),
+          onPressedMoveEnd: e => draw.moved(item.id, pointsOf(e.overlay)),
+          onRightClick: e => e.preventDefault(),
+          onSelected: () => draw.select(item.id),
+          onDeselected: () => draw.select('')
+        }));
+      },
+      start: (tool, s, text) => {
+        const id = chart.createOverlay({
+          name: tool.overlay, groupId: DRAW_GROUP + '-new', mode: modeOf(s), extendData: text,
+          onRightClick: e => e.preventDefault(),
+          onDrawEnd: e => {
+            const points = pointsOf(e.overlay);
+            const onPrice = e.overlay.paneId === 'candle_pane';
+            Promise.resolve().then(() => { chart.removeOverlay({ id: id }); draw.drawn(points, onPrice); });
+          }
+        });
+        return () => chart.removeOverlay({ id: id });
+      }
+    });
     const more = () => data.next !== null;
     const built = () => series(data.rows, { basis: opts.basis, anchor: data.anchor, period: opts.period, more: more() });
 
@@ -301,6 +360,11 @@
       host.dataset.eventTags = marks.map(mark => mark.extendData).join(',');
       host.dataset.eventDates = marks.map(mark => isoOf(mark.points[0].timestamp)).join(',');
       host.dataset.chipsFrom = store.from || '';
+      Object.assign(host.dataset, draw.dataset());
+      const drawn = chart.getOverlays({ groupId: DRAW_GROUP });
+      host.dataset.drawingsShown = String(drawn.filter(o => o.visible).length);
+      host.dataset.drawingsLocked = String(drawn.filter(o => o.lock).length);
+      host.dataset.drawingsMagnet = String(drawn.filter(o => o.mode !== 'normal').length);
       const main = chart.getSize('candle_pane', 'main');
       host.dataset.mainHeight = main ? String(Math.round(main.height)) : '';
       pane.querySelectorAll('button[data-period]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.period === opts.period)));
@@ -532,6 +596,7 @@
           host.dataset.state = 'ready';
           show(bars.length ? '' : '這檔股票沒有成交資料。', false);
           basisNote();
+          draw.paint();
           drawEvents();
           ensureChips();
         } else if (params.type === 'forward') {
@@ -564,6 +629,7 @@
       const current = chart.getPeriod();
       if (current && current.type === opts.period) chart.resetData();
       else chart.setPeriod({ type: opts.period, span: 1 });
+      draw.render();
     }
 
     function applyKind() {
@@ -695,7 +761,7 @@
 
     return {
       show: () => chart.resize(),
-      destroy: () => { disposed = true; generation += 1; if (watcher) watcher.disconnect(); lib.dispose(host); }
+      destroy: () => { disposed = true; draw.destroy(); generation += 1; if (watcher) watcher.disconnect(); lib.dispose(host); }
     };
   }
 

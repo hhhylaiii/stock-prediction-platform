@@ -7,6 +7,7 @@ ASSETS = (
     "web/api.js",
     "web/app.js",
     "web/chart-chips.js",
+    "web/chart-draw.js",
     "web/chart.js",
     "web/vendor/klinecharts-10.1.1.min.js",
 )
