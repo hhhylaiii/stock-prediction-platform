@@ -24,6 +24,16 @@ class BarsQuery(serializers.Serializer[Any]):
     limit = serializers.IntegerField(min_value=1, max_value=1000, default=500)
 
 
+class WindowQuery(serializers.Serializer[Any]):
+    start = serializers.DateField()
+    end = serializers.DateField()
+
+    def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
+        if attrs["start"] > attrs["end"]:
+            raise serializers.ValidationError({"end": ["結束日不能早於開始日。"]})
+        return attrs
+
+
 class RunQuery(serializers.Serializer[Any]):
     date = serializers.DateField(required=False)
     scope = serializers.ChoiceField(choices=["day", "covering"], default="day")

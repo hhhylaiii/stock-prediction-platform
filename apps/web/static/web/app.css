@@ -150,6 +150,9 @@ a.trow:hover{background:var(--hover);color:var(--ink)}
 .tech-ind-params{display:flex;gap:6px}
 .tech-ind input[type=number]{width:64px;height:28px;padding:0 6px;border:1px solid var(--line-strong);border-radius:4px;background:var(--surface);color:var(--ink)}
 .tech-ind .ghost{margin-top:10px}
+.tech-ind-group>span:first-child{min-width:130px;color:var(--ink-2)}
+.tech-ev{color:#D6B25E}
+.tech-legend .faint{color:var(--ink-4)}
 @media (max-width:640px){.tech-chart{height:calc(380px + var(--panes-extra,0px))}.tech-bar .seg button{padding:0 9px}}
 .chart svg{display:block;width:100%;height:auto}
 .chart svg text{font-family:var(--font)}

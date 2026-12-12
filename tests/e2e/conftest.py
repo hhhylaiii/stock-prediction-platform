@@ -302,3 +302,28 @@ def predicted(seeded: Seed) -> Seed:
     )
     add_predictions(add_model_run("reg-h5", "regression"), last, 5, {"2330": {"ret_pred": 0.01}})
     return seeded
+
+
+HISTORY_TOTAL = 1250
+HISTORY_SPLIT = 600
+
+
+@pytest.fixture
+def history(seeded: Seed) -> list[date]:
+    """1,250 weekday bars of a second stock, halved by a factor before bar 600."""
+    days: list[date] = []
+    day = seeded.last_session
+    while len(days) < HISTORY_TOTAL:
+        if day.weekday() < 5:
+            days.append(day)
+        day -= timedelta(days=1)
+    days.reverse()
+    add_stock(stock_id="2317", name="鴻海", industry="其他電子業")
+    closes = [50.0 + n % 40 for n in range(HISTORY_TOTAL)]
+    add_bars(
+        "2317",
+        days,
+        closes,
+        factors=[0.5 if n < HISTORY_SPLIT else 1.0 for n in range(HISTORY_TOTAL)],
+    )
+    return days

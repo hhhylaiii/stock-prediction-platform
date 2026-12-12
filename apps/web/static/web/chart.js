@@ -115,9 +115,15 @@
   const KDJ_FIGURES = KD_FIGURES.concat([{ key: 'j', title: 'J: ', type: 'line' }]);
   const validParam = (name, i, v) => typeof v === 'number' && (name === 'BOLL' && i === 1 ? v >= 0.5 && v <= 5 : Number.isInteger(v) && v >= 1 && v <= PARAM_MAX);
 
+  const CHIPS = global.TwpChips;
+  const EVENT_GROUP = 'twp-events';
+  const EVENT_OVERLAY = 'twpEvent';
+
   function defaultInd() {
-    const ind = { on: {}, params: {}, j: false };
+    const ind = { on: {}, params: {}, j: false, chips: {}, events: {} };
     INDICATORS.forEach(d => { ind.on[d.name] = d.on; ind.params[d.name] = d.params.slice(); });
+    CHIPS.PANES.forEach(p => { ind.chips[p.key] = false; });
+    CHIPS.EVENTS.forEach(e => { ind.events[e.key] = e.on; });
     return ind;
   }
 
@@ -132,7 +138,55 @@
       if (Array.isArray(p) && p.length === d.params.length && p.every((v, i) => validParam(d.name, i, v))) ind.params[d.name] = p.slice();
     });
     if (typeof saved.j === 'boolean') ind.j = saved.j;
+    const chips = saved.chips || {};
+    CHIPS.PANES.filter(p => chips[p.key] === true).slice(0, CHIPS.MAX_PANES).forEach(p => { ind.chips[p.key] = true; });
+    CHIPS.EVENTS.forEach(e => { if (saved.events && typeof saved.events[e.key] === 'boolean') ind.events[e.key] = saved.events[e.key]; });
     return ind;
+  }
+
+  function chipText(unit, value) {
+    if (typeof value !== 'number' || !isFinite(value)) return '—';
+    if (unit === 'lot') return fmt(Math.round(value) || 0, 0) + ' 張';
+    return fmt(value, 2) + (unit === 'pct' ? '%' : '');
+  }
+
+  function eventTag(event) {
+    if (event.kind === 'ex_dividend') return event.cash_dividend && !event.stock_dividend ? '息' : '權';
+    if (event.kind === 'disposition') return '處';
+    return CHIPS.eventGroup(event.kind).tag;
+  }
+
+  let registered = false;
+  function registerChips(lib) {
+    if (registered) return;
+    registered = true;
+    const signed = key => ({ data }) => {
+      const v = data.current ? data.current[key] : undefined;
+      const color = v > 0 ? 'rgba(224,142,138,.7)' : v < 0 ? 'rgba(79,174,151,.7)' : COLOR.flat;
+      return { style: 'fill', color: color, borderColor: color };
+    };
+    CHIPS.PANES.forEach(p => lib.registerIndicator({
+      name: 'TWP_' + p.key,
+      shortName: p.label,
+      precision: p.unit === 'lot' ? 0 : 2,
+      figures: p.figures.map(([key, label, type]) => type === 'bar'
+        ? { key: key, title: label + ': ', type: 'bar', baseValue: 0, styles: p.key === 'daytrade' ? () => ({ style: 'fill', color: COLOR.ink4, borderColor: COLOR.ink4 }) : signed(key) }
+        : { key: key, title: label + ': ', type: 'line' }),
+      calc: list => list.map(() => ({}))
+    }));
+    lib.registerOverlay({
+      name: EVENT_OVERLAY,
+      totalStep: 2,
+      needDefaultPointFigure: false,
+      needDefaultXAxisFigure: false,
+      needDefaultYAxisFigure: false,
+      createPointFigures: ({ overlay, coordinates }) => [{
+        type: 'text',
+        ignoreEvent: true,
+        attrs: { x: coordinates[0].x, y: coordinates[0].y - 6, text: String(overlay.extendData || ''), align: 'center', baseline: 'bottom' },
+        styles: { color: '#1B1B1A', size: 11, backgroundColor: '#D6B25E', borderColor: '#D6B25E', borderRadius: 2, paddingLeft: 3, paddingRight: 3, paddingTop: 1, paddingBottom: 1 }
+      }]
+    });
   }
 
   function legendParts(name, params, r, j) {
@@ -152,8 +206,12 @@
   const indRowHtml = (d, ind) => '<div class="tech-ind-row"><label><input type="checkbox" data-ind="' + d.name + '"' + (ind.on[d.name] ? ' checked' : '') + '> ' + d.label + '</label>' +
     '<span class="tech-ind-params">' + ind.params[d.name].map((value, i) => paramInput(d, value, i)).join('') + '</span>' +
     (d.name === 'KDJ' ? '<label><input type="checkbox" id="tech-kd-j"' + (ind.j ? ' checked' : '') + '> 顯示 J</label>' : '') + '</div>';
+  const checkHtml = (attr, key, label, on) => '<label><input type="checkbox" data-' + attr + '="' + key + '"' + (on ? ' checked' : '') + '> ' + label + '</label>';
+  const chipPanelHtml = ind => '<div class="tech-ind-row tech-ind-group"><span>籌碼副圖（最多 ' + CHIPS.MAX_PANES + ' 個）</span>' +
+    CHIPS.PANES.map(p => checkHtml('chip', p.key, p.label, ind.chips[p.key])).join('') + '</div>' +
+    '<div class="tech-ind-row tech-ind-group"><span>事件標記</span>' + CHIPS.EVENTS.map(e => checkHtml('event', e.key, e.label, ind.events[e.key])).join('') + '</div>';
   const indPanelHtml = ind => '<details class="tech-ind" id="tech-ind"><summary>指標設定</summary>' + INDICATORS.map(d => indRowHtml(d, ind)).join('') +
-    '<button type="button" class="ghost" id="tech-ind-reset">恢復預設</button></details>';
+    chipPanelHtml(ind) + '<button type="button" class="ghost" id="tech-ind-reset">恢復預設</button></details>';
 
   const AREA_FILL = [{ offset: 0, color: 'rgba(127,166,214,.02)' }, { offset: 1, color: 'rgba(127,166,214,.26)' }];
 
@@ -162,7 +220,7 @@
   const paneHtml = ind => '<div class="tech-bar">' + segHtml('tech-period', '週期', PERIODS, 'period') + segHtml('tech-kind', '圖型', KINDS, 'kind') +
     segHtml('tech-basis', '價格基準', BASES, 'basis') + '<button type="button" class="ghost" id="tech-log" aria-pressed="false">對數座標</button></div>' +
     '<div class="tech-bar">' + segHtml('tech-range', '範圍', RANGES, 'range') + '<button type="button" class="ghost" id="tech-latest">回到最新</button></div>' +
-    indPanelHtml(ind) + '<div class="tech-info" id="tech-info"></div><div class="tech-legend" id="tech-legend"></div><p class="note" id="tech-status" role="status">載入中…</p>' +
+    indPanelHtml(ind) + '<div class="tech-info" id="tech-info"></div><div class="tech-legend" id="tech-legend"></div><p class="note" id="tech-chip-note" role="status" hidden></p><p class="note" id="tech-status" role="status">載入中…</p>' +
     '<div class="tech-chart" id="tech-chart" data-state="loading"></div><p class="note" id="tech-basis-note"></p>';
 
   const fmt = (v, d) => v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
@@ -194,6 +252,7 @@
     const info = pane.querySelector('#tech-info');
     const opts = { period: 'day', kind: 'candle', basis: 'raw', log: false, range: '' };
     const data = { rows: [], first: null, anchor: null, adjustedTo: null, next: undefined, pending: null };
+    const store = { chips: new Map(), holders: new Map(), events: new Map(), from: null, to: null, queue: Promise.resolve() };
     let generation = 0;
     let disposed = false;
     let hover;
@@ -213,6 +272,7 @@
     });
     chart.setOffsetRightDistance(RIGHT_GAP);
 
+    registerChips(lib);
     const more = () => data.next !== null;
     const built = () => series(data.rows, { basis: opts.basis, anchor: data.anchor, period: opts.period, more: more() });
 
@@ -235,6 +295,12 @@
       host.dataset.indicators = chart.getIndicators().map(i => i.name + ':' + i.calcParams.join('/')).sort().join(',');
       const kd = chart.getIndicators({ id: 'ind-KDJ' })[0];
       host.dataset.kdLines = kd ? String(kd.figures.length) : '';
+      host.dataset.chipPanes = chart.getIndicators().filter(i => i.id.indexOf('chip-') === 0).map(i => i.id.slice(5)).sort().join(',');
+      const marks = chart.getOverlays({ groupId: EVENT_GROUP });
+      host.dataset.eventMarks = String(marks.length);
+      host.dataset.eventTags = marks.map(mark => mark.extendData).join(',');
+      host.dataset.eventDates = marks.map(mark => isoOf(mark.points[0].timestamp)).join(',');
+      host.dataset.chipsFrom = store.from || '';
       const main = chart.getSize('candle_pane', 'main');
       host.dataset.mainHeight = main ? String(Math.round(main.height)) : '';
       pane.querySelectorAll('button[data-period]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.period === opts.period)));
@@ -255,11 +321,137 @@
       }).join('');
     }
 
+    function firstRowFrom(day) {
+      let low = 0, high = data.rows.length;
+      while (low < high) {
+        const mid = (low + high) >> 1;
+        if (data.rows[mid].date < day) low = mid + 1; else high = mid;
+      }
+      return low;
+    }
+
+    function daysOf(bar) {
+      if (opts.period === 'day' || bar.last === bar.date) return [bar.date];
+      const days = [];
+      for (let i = firstRowFrom(bar.date); i < data.rows.length && data.rows[i].date <= bar.last; i += 1) days.push(data.rows[i].date);
+      return days;
+    }
+
+    const holderWeeks = () => [...store.holders.values()].sort((a, b) => (a.data_date < b.data_date ? -1 : 1));
+    const chipStore = () => ({ chips: store.chips, holders: holderWeeks() });
+
+    function chipLegendHtml(i) {
+      return CHIPS.PANES.filter(p => ind.chips[p.key]).map(p => {
+        const found = chart.getIndicators({ id: 'chip-' + p.key })[0];
+        const values = found && found.result && found.result[i] ? found.result[i] : {};
+        const week = values.week ? '<span class="faint">集保 ' + esc(values.week.data_date) + '，' + esc(values.week.publish_date) + ' 公布</span>' : '';
+        let line = 0;
+        const colorOf = type => type === 'bar' ? COLOR.ink2 : LINE_COLORS[(line++) % LINE_COLORS.length];
+        return '<span data-legend="chip-' + p.key + '"><i>' + esc(p.label) + '</i>' + p.figures.map(([key, label, type]) =>
+          '<span data-key="' + esc(label) + '">' + esc(label) + ' <b style="color:' + colorOf(type) + '">' + chipText(p.unit, values[key]) + '</b></span>').join('') + week + '</span>';
+      }).join('');
+    }
+
+    function eventsAt(list, i) {
+      const bar = list[i];
+      const after = i > 0 ? list[i - 1].last : '';
+      return [...store.events.values()].filter(event => {
+        const group = CHIPS.eventGroup(event.kind);
+        return group && ind.events[group.key] && event.date > after && event.date <= bar.last && (i > 0 || event.date >= bar.date);
+      });
+    }
+
     function showInfo(index) {
       const list = chart.getDataList();
       const i = index === undefined ? list.length - 1 : index;
-      info.innerHTML = infoHtml(list[i], list[i - 1], opts.period, opts.basis);
-      legend.innerHTML = list.length ? legendHtml(i) : '';
+      const events = list[i] ? eventsAt(list, i) : [];
+      info.innerHTML = infoHtml(list[i], list[i - 1], opts.period, opts.basis) +
+        events.map(event => '<span class="tech-ev" data-event-kind="' + esc(event.kind) + '">' + esc(CHIPS.eventText(event)) + '</span>').join('');
+      legend.innerHTML = list.length ? legendHtml(i) + (list[i] ? chipLegendHtml(i) : '') : '';
+    }
+
+    function applyChip(p) {
+      const id = 'chip-' + p.key;
+      const exists = chart.getIndicators({ id: id }).length > 0;
+      if (!ind.chips[p.key]) { if (exists) chart.removeIndicator({ id: id }); return; }
+      const paneId = 'tech-chip-' + p.key;
+      const source = chipStore();
+      const create = { name: 'TWP_' + p.key, id: id, paneId: paneId, calc: list => list.map(bar => CHIPS.paneValues(p, daysOf(bar), source)) };
+      if (exists) { chart.overrideIndicator(create); return; }
+      chart.createIndicator(create, false);
+      chart.setPaneOptions({ id: paneId, height: SUB_HEIGHT, minHeight: SUB_HEIGHT });
+    }
+
+    function drawEvents() {
+      chart.removeOverlay({ groupId: EVENT_GROUP });
+      const list = chart.getDataList();
+      const shown = [...store.events.values()].filter(event => {
+        const group = CHIPS.eventGroup(event.kind);
+        return group && ind.events[group.key];
+      }).sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+      let next = 0;
+      list.forEach((bar, i) => {
+        const tags = new Set();
+        while (next < shown.length && shown[next].date <= bar.last) {
+          if (i > 0 || shown[next].date >= bar.date) tags.add(eventTag(shown[next]));
+          next += 1;
+        }
+        if (!tags.size) return;
+        chart.createOverlay({ name: EVENT_OVERLAY, groupId: EVENT_GROUP, lock: true, points: [{ timestamp: bar.timestamp, value: bar.high }], extendData: [...tags].join('') });
+      });
+    }
+
+    const chipNote = text => {
+      const note = pane.querySelector('#tech-chip-note');
+      note.textContent = text;
+      note.hidden = !text;
+    };
+
+    async function fetchChips(from, to) {
+      const path = kind => 'stocks/' + encodeURIComponent(code) + '/' + kind;
+      for (const [start, end] of CHIPS.chunks(from, to)) {
+        const [chips, holders, events] = await Promise.allSettled([
+          global.TwpApi.get(path('chips'), { start: start, end: end }),
+          global.TwpApi.get(path('holders'), { start: CHIPS.leadOf(start), end: end }),
+          global.TwpApi.get(path('events'), { start: start, end: end })
+        ]);
+        if (chips.status === 'fulfilled') chips.value.data.forEach(row => store.chips.set(row.date, row));
+        if (holders.status === 'fulfilled') holders.value.data.forEach(week => store.holders.set(week.data_date, week));
+        if (events.status === 'fulfilled') events.value.data.forEach(event => store.events.set([event.date, event.kind, event.period || ''].join('|'), event));
+        const failed = [chips, holders, events].find(result => result.status === 'rejected');
+        if (failed) throw failed.reason;
+      }
+    }
+
+    function ensureChips() {
+      const wanted = CHIPS.PANES.some(p => ind.chips[p.key]) || CHIPS.EVENTS.some(e => ind.events[e.key]);
+      if (!wanted || !data.rows.length) return store.queue;
+      store.queue = store.queue.then(async () => {
+        if (disposed || !data.rows.length) return;
+        const need = [data.rows[0].date, data.rows[data.rows.length - 1].date];
+        const gaps = store.from === null ? [need] : [[need[0], store.from], [store.to, need[1]]].filter(([a, b]) => a < b);
+        if (!gaps.length) return;
+        try {
+          for (const [from, to] of gaps) await fetchChips(from, to);
+        } catch (err) {
+          if (disposed) return;
+          chipNote('籌碼與事件資料載入失敗：' + (err && err.message ? err.message : '發生錯誤。') + '切換週期或範圍可以重試。');
+          CHIPS.PANES.forEach(applyChip);
+          drawEvents();
+          publish();
+          refresh();
+          return;
+        }
+        if (disposed) return;
+        store.from = store.from === null || need[0] < store.from ? need[0] : store.from;
+        store.to = store.to === null || need[1] > store.to ? need[1] : store.to;
+        chipNote('');
+        CHIPS.PANES.forEach(applyChip);
+        drawEvents();
+        publish();
+        refresh();
+      });
+      return store.queue;
     }
 
     function refresh() {
@@ -281,7 +473,7 @@
     }
 
     function fitPanes() {
-      const subs = INDICATORS.filter(d => !d.main && ind.on[d.name]).length;
+      const subs = INDICATORS.filter(d => !d.main && ind.on[d.name]).length + CHIPS.PANES.filter(p => ind.chips[p.key]).length;
       host.style.setProperty('--panes-extra', subs * (SUB_HEIGHT + SEPARATOR) + 'px');
       chart.resize();
     }
@@ -340,6 +532,8 @@
           host.dataset.state = 'ready';
           show(bars.length ? '' : '這檔股票沒有成交資料。', false);
           basisNote();
+          drawEvents();
+          ensureChips();
         } else if (params.type === 'forward') {
           const oldest = chart.getDataList()[0];
           const moved = await fetchOlder();
@@ -348,6 +542,8 @@
           const bars = built().filter(bar => !oldest || bar.timestamp < oldest.timestamp);
           params.callback(bars, { forward: more(), backward: false });
           if (hover !== undefined) hover += bars.length;
+          drawEvents();
+          ensureChips();
         } else {
           params.callback([], false);
           return;
@@ -422,6 +618,10 @@
         pane.querySelector('#tech-ind').outerHTML = indPanelHtml(ind);
         pane.querySelector('#tech-ind').open = true;
         INDICATORS.forEach(applyIndicator);
+        CHIPS.PANES.forEach(applyChip);
+        chipNote('');
+        drawEvents();
+        ensureChips();
         fitPanes();
         publish();
         refresh();
@@ -430,6 +630,32 @@
 
     pane.addEventListener('change', e => {
       const t = e.target;
+      if (t.dataset.chip) {
+        const p = CHIPS.PANES.find(item => item.key === t.dataset.chip);
+        if (t.checked && CHIPS.PANES.filter(item => ind.chips[item.key]).length >= CHIPS.MAX_PANES) {
+          t.checked = false;
+          chipNote('籌碼副圖最多同時開 ' + CHIPS.MAX_PANES + ' 個，請先關掉一個。');
+          return;
+        }
+        ind.chips[p.key] = t.checked;
+        chipNote('');
+        saveInd();
+        applyChip(p);
+        fitPanes();
+        ensureChips();
+        publish();
+        refresh();
+        return;
+      }
+      if (t.dataset.event) {
+        ind.events[t.dataset.event] = t.checked;
+        saveInd();
+        drawEvents();
+        ensureChips();
+        publish();
+        refresh();
+        return;
+      }
       const name = t.dataset.ind || t.dataset.param || (t.id === 'tech-kd-j' ? 'KDJ' : '');
       const d = INDICATORS.find(item => item.name === name);
       if (!d) return;
@@ -460,6 +686,7 @@
     if (watcher) watcher.observe(host);
 
     INDICATORS.forEach(applyIndicator);
+    CHIPS.PANES.forEach(applyChip);
     fitPanes();
     chart.setSymbol({ ticker: code, pricePrecision: 2, volumePrecision: 0 });
     reset();
