@@ -1,0 +1,179 @@
+import json
+from dataclasses import dataclass
+from datetime import date, timedelta
+from decimal import Decimal
+
+import pytest
+from playwright.sync_api import Locator, Page, expect
+from pytest_django.live_server_helper import LiveServer
+
+from apps.market.models import DailyChip, DividendEvent, MonthlyRevenue, WeeklyHolding
+from tests.api.conftest import add_bars, add_stock
+from tests.e2e.conftest import Seed
+from tests.e2e.test_stock_chart import chart, open_tech
+
+pytestmark = pytest.mark.e2e
+
+COUNT = 80
+
+
+@dataclass(frozen=True)
+class Chips:
+    days: list[date]
+    flows: list[int]
+
+
+@pytest.fixture
+def chips(seeded: Seed) -> Chips:
+    """80 weekday bars of 2317 with foreign flows every day and a few other columns at the end."""
+    days: list[date] = []
+    day = seeded.last_session
+    while len(days) < COUNT:
+        if day.weekday() < 5:
+            days.append(day)
+        day -= timedelta(days=1)
+    days.reverse()
+    add_stock(stock_id="2317", name="鴻海", industry="其他電子業")
+    add_bars("2317", days, [100.0] * COUNT)
+    flows = [(n % 7 - 3) * 1_000_000 + 234_000 for n in range(COUNT)]
+    DailyChip.objects.bulk_create(
+        DailyChip(stock_id="2317", date=day, fi_net=flow)
+        for day, flow in zip(days, flows, strict=True)
+    )
+    DailyChip.objects.filter(stock_id="2317", date=days[-1]).update(
+        fi_net=-1_234_000, dealer_self_net=2_000, margin_balance=5_000_000
+    )
+    return Chips(days=days, flows=[*flows[:-1], -1_234_000])
+
+
+def legend_value(page: Page, pane: str, label: str) -> Locator:
+    return page.locator(f'#tech-legend [data-legend="chip-{pane}"] [data-key="{label}"] b')
+
+
+def settings(page: Page) -> None:
+    page.locator("#tech-ind summary").click()
+
+
+def chip(page: Page, key: str) -> Locator:
+    return page.locator(f"#tech-ind [data-chip={key}]")
+
+
+def test_at_most_three_chip_panes_open_and_the_choice_is_kept(
+    page: Page, live_server: LiveServer, chips: Chips
+) -> None:
+    open_tech(page, live_server)
+    settings(page)
+
+    for key in ("inst", "margin", "sbl"):
+        chip(page, key).click()
+    chip(page, "fi_pct").click()
+
+    expect(chart(page)).to_have_attribute("data-chip-panes", "inst,margin,sbl")
+    expect(chip(page, "fi_pct")).not_to_be_checked()
+    expect(page.locator("#tech-chip-note")).to_contain_text("最多同時開 3 個")
+
+    chip(page, "sbl").click()
+    chip(page, "fi_pct").click()
+
+    expect(chart(page)).to_have_attribute("data-chip-panes", "fi_pct,inst,margin")
+    expect(page.locator("#tech-chip-note")).to_be_hidden()
+    saved = json.loads(page.evaluate("localStorage.getItem('twp-chart-ind')"))
+    assert [key for key, on in saved["chips"].items() if on] == ["inst", "margin", "fi_pct"]
+    page.reload()
+    expect(chart(page)).to_have_attribute("data-chip-panes", "fi_pct,inst,margin")
+
+
+def test_the_legend_shows_lots_and_a_dash_for_missing_values(
+    page: Page, live_server: LiveServer, chips: Chips
+) -> None:
+    open_tech(page, live_server)
+    settings(page)
+
+    chip(page, "inst").click()
+    chip(page, "margin").click()
+
+    expect(legend_value(page, "inst", "外資")).to_have_text("-1,234 張")
+    expect(legend_value(page, "inst", "投信")).to_have_text("—")
+    expect(legend_value(page, "inst", "自營商")).to_have_text("2 張")
+    expect(legend_value(page, "margin", "融資")).to_have_text("5,000 張")
+    expect(legend_value(page, "margin", "融券")).to_have_text("—")
+
+
+def test_week_bars_add_up_the_daily_flows(
+    page: Page, live_server: LiveServer, chips: Chips
+) -> None:
+    open_tech(page, live_server)
+    settings(page)
+    chip(page, "inst").click()
+
+    page.locator("#tech-period [data-period=week]").click()
+
+    monday = chips.days[-1] - timedelta(days=chips.days[-1].weekday())
+    week = [flow for day, flow in zip(chips.days, chips.flows, strict=True) if day >= monday]
+    expect(chart(page)).to_have_attribute("data-period", "week")
+    expect(legend_value(page, "inst", "外資")).to_have_text(f"{round(sum(week) / 1000):,} 張")
+
+
+def test_big_holder_shares_carry_their_week_and_publish_date(
+    page: Page, live_server: LiveServer, chips: Chips
+) -> None:
+    data_date = chips.days[-6]
+    publish = chips.days[-5]
+    for level, pct in ((1, 18.0), (12, 2.0), (15, 80.0)):
+        WeeklyHolding.objects.create(
+            stock_id="2317",
+            data_date=data_date,
+            level=level,
+            holders=10,
+            shares=1,
+            pct=pct,
+            publish_date=publish,
+        )
+    open_tech(page, live_server)
+    settings(page)
+
+    chip(page, "holders").click()
+
+    expect(legend_value(page, "holders", "400 張以上")).to_have_text("82.00%")
+    expect(legend_value(page, "holders", "1,000 張以上")).to_have_text("80.00%")
+    expect(page.locator('#tech-legend [data-legend="chip-holders"]')).to_contain_text(
+        f"集保 {data_date.isoformat()}，{publish.isoformat()} 公布"
+    )
+
+
+def test_event_marks_follow_their_toggles_and_the_info_row_names_them(
+    page: Page, live_server: LiveServer, chips: Chips
+) -> None:
+    DividendEvent.objects.create(
+        stock_id="2317", ex_date=chips.days[-1], cash_dividend=Decimal("4.5"), adj_factor=0.96
+    )
+    saturday = chips.days[-3] - timedelta(days=(chips.days[-3].weekday() + 2) % 7)
+    MonthlyRevenue.objects.create(
+        stock_id="2317", period="2026-11", revenue=1, announce_date=saturday
+    )
+    open_tech(page, live_server)
+
+    expect(chart(page)).to_have_attribute("data-event-marks", "1")
+    expect(page.locator("#tech-info [data-event-kind=ex_dividend]")).to_have_text(
+        "除息 現金 4.5 元"
+    )
+    settings(page)
+    page.locator("#tech-ind [data-event=revenue]").click()
+    expect(chart(page)).to_have_attribute("data-event-marks", "2")
+    page.locator("#tech-ind [data-event=ex_dividend]").click()
+    expect(chart(page)).to_have_attribute("data-event-marks", "1")
+    expect(page.locator("#tech-info [data-event-kind]")).to_have_count(0)
+
+
+def test_a_failed_chip_load_says_so_and_keeps_the_price_chart(
+    page: Page, live_server: LiveServer, chips: Chips
+) -> None:
+    page.route("**/api/stocks/2317/chips*", lambda route: route.fulfill(status=500, body="down"))
+    open_tech(page, live_server)
+    settings(page)
+
+    chip(page, "inst").click()
+
+    expect(page.locator("#tech-chip-note")).to_contain_text("籌碼資料載入失敗")
+    expect(chart(page)).to_have_attribute("data-bars", str(COUNT))
+    expect(legend_value(page, "inst", "外資")).to_have_text("—")
