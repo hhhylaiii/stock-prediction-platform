@@ -3,7 +3,7 @@ from decimal import Decimal
 from pathlib import Path
 
 import pytest
-from playwright.sync_api import Page, expect
+from playwright.sync_api import Page, Route, expect
 from pytest_django.live_server_helper import LiveServer
 
 from apps.market.calendar import TradingDays
@@ -11,7 +11,7 @@ from apps.market.models import DailyPrice, IndexDaily
 from apps.research.models import LabelDaily, ModelRun
 from tests.api.conftest import add_bars, add_predictions, add_stock
 from tests.e2e.conftest import Seed
-from tests.e2e.test_stock_chart import chart, chart_box, open_tech
+from tests.e2e.test_stock_chart import chart, chart_box, drag_right, open_tech
 
 pytestmark = pytest.mark.e2e
 
@@ -185,3 +185,129 @@ def test_fullscreen_takes_the_chart_pane(
     )
     page.locator("#tech-fc-bar [data-fc-act=full]").click()
     expect(page.locator("#tech-fc-bar [data-fc-act=full]")).to_have_text("全螢幕")
+
+
+@pytest.mark.parametrize("pick", ["3m", "5y", "latest"])
+def test_the_fan_keeps_its_room_after_ranges_and_back_to_latest(
+    page: Page, live_server: LiveServer, predicted: Seed, pick: str
+) -> None:
+    open_tech(page, live_server, "2330")
+    adjusted(page)
+    expect(chart(page)).to_have_attribute("data-fan-room", "true")
+
+    if pick == "latest":
+        page.locator("#tech-range [data-range='1m']").click()
+        expect(chart(page)).to_have_attribute("data-range", "1m")
+        page.locator("#tech-latest").click()
+    else:
+        page.locator(f"#tech-range [data-range='{pick}']").click()
+        expect(chart(page)).to_have_attribute("data-range", pick)
+
+    expect(chart(page)).to_have_attribute("data-fan-marks", "1")
+    expect(chart(page)).to_have_attribute("data-fan-room", "true")
+
+
+def test_compare_resets_to_zero_at_the_first_bar_after_a_scroll(
+    page: Page, live_server: LiveServer, predicted: Seed
+) -> None:
+    seed_taiex(predicted.sessions)
+    open_tech(page, live_server, "2330")
+    page.locator("#tech-range [data-range='1m']").click()
+    expect(chart(page)).to_have_attribute("data-range", "1m")
+    page.locator("#tech-compare").select_option("TAIEX")
+    expect(chart(page)).to_have_attribute("data-compare-first", "0")
+    before = chart(page).get_attribute("data-from")
+
+    drag_right(page, 200)
+
+    expect(chart(page)).not_to_have_attribute("data-from", before or "")
+    expect(chart(page)).to_have_attribute("data-compare-first", "0")
+    expect(page.locator("#tech-log")).to_be_disabled()
+
+
+def test_compare_on_the_adjusted_basis_uses_the_other_stocks_factors(
+    page: Page, live_server: LiveServer, predicted: Seed
+) -> None:
+    sessions = list(predicted.sessions)
+    half = len(sessions) // 2
+    add_stock(stock_id="2317", name="鴻海", industry="其他電子業")
+    add_bars(
+        "2317",
+        sessions,
+        [100.0] * len(sessions),
+        factors=[0.5] * half + [1.0] * (len(sessions) - half),
+    )
+    open_tech(page, live_server, "2330")
+    adjusted(page)
+    page.locator("#tech-compare").select_option("stock")
+    page.locator("#tech-compare-code").fill("2317")
+    page.locator("#tech-compare-code").dispatch_event("change")
+
+    expect(chart(page)).to_have_attribute("data-compare", "2317")
+    first = date.fromisoformat(chart(page).get_attribute("data-from") or "")
+    expected = 0.0 if sessions.index(first) >= half else 100.0
+    assert float(chart(page).get_attribute("data-compare-last") or "nan") == expected
+    assert sessions.index(first) < half
+    page.locator("#tech-basis [data-basis=raw]").click()
+    expect(chart(page)).to_have_attribute("data-compare-last", "0")
+
+
+def test_compare_notes_a_late_start_and_the_index_without_dividends(
+    page: Page, live_server: LiveServer, predicted: Seed
+) -> None:
+    seed_taiex(predicted.sessions[-10:])
+    open_tech(page, live_server, "2330")
+    adjusted(page)
+
+    page.locator("#tech-compare").select_option("TAIEX")
+
+    note = page.locator("#tech-fc-note")
+    expect(note).to_contain_text(f"的資料從 {predicted.sessions[-10].isoformat()} 才有")
+    expect(note).to_contain_text("指數不含股利")
+
+
+def test_loading_older_bars_extends_the_compare_series(
+    page: Page, live_server: LiveServer, history: list[date]
+) -> None:
+    closes = seed_taiex(tuple(history))
+    open_tech(page, live_server)
+    page.locator("#tech-compare").select_option("TAIEX")
+    expect(chart(page)).to_have_attribute("data-compare-from", history[-1000].isoformat())
+
+    for _ in range(60):
+        if chart(page).get_attribute("data-first") == history[0].isoformat():
+            break
+        drag_right(page)
+
+    expect(chart(page)).to_have_attribute("data-compare-from", history[0].isoformat())
+    first = date.fromisoformat(chart(page).get_attribute("data-from") or "")
+    expected = percent(closes[history[-1]] / closes[first] - 1)
+    assert float(chart(page).get_attribute("data-compare-last") or "nan") == expected
+
+
+def test_a_failed_past_load_clears_its_note_once_it_loads(
+    page: Page, live_server: LiveServer, matured: Seed
+) -> None:
+    calls: list[str] = []
+
+    def flaky(route: Route) -> None:
+        if "page_size=8" in route.request.url:
+            route.continue_()
+            return
+        calls.append(route.request.url)
+        if len(calls) == 1:
+            route.fulfill(status=500, body="down")
+        else:
+            route.continue_()
+
+    page.route("**/api/stocks/2330/history?*", flaky)
+    open_tech(page, live_server, "2330")
+    past = page.locator("#tech-fc-bar [data-fc=past]")
+
+    past.check()
+    expect(page.locator("#tech-fc-note")).to_contain_text("過去預測載入失敗")
+    past.uncheck()
+    past.check()
+
+    expect(chart(page)).to_have_attribute("data-past-marks", "2")
+    expect(page.locator("#tech-fc-note")).not_to_contain_text("過去預測載入失敗")
