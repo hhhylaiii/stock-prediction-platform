@@ -1,6 +1,7 @@
 from django.urls import path, re_path
 
 from apps.api.holding import HoldingView
+from apps.api.index_closes import IndexClosesView
 from apps.api.model_runs import ModelListView, MonthlyIcView
 from apps.api.ops import CorrectionsView, DataQualityView, EtlRunListView, NotFoundView
 from apps.api.predictions import PredictionListView
@@ -27,6 +28,11 @@ urlpatterns = [
     re_path(STOCK + r"/predictions$", StockPredictionsView.as_view(), name="stock-predictions"),
     re_path(STOCK + r"/features$", StockFeaturesView.as_view(), name="stock-features"),
     re_path(STOCK + r"/history$", StockHistoryView.as_view(), name="stock-history"),
+    re_path(
+        r"^indices/(?P<index_id>[A-Z_]{1,16})/closes$",
+        IndexClosesView.as_view(),
+        name="index-closes",
+    ),
     path("status", StatusView.as_view(), name="status"),
     path("predictions", PredictionListView.as_view(), name="predictions"),
     path("models", ModelListView.as_view(), name="models"),
