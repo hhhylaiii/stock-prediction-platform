@@ -42,7 +42,8 @@
   function fold(values, how) {
     const known = values.filter(v => v !== null && v !== undefined);
     if (!known.length) return null;
-    return how === 'sum' ? known.reduce((a, b) => a + b, 0) : known[known.length - 1];
+    if (how !== 'sum') return known[known.length - 1];
+    return known.length === values.length ? known.reduce((a, b) => a + b, 0) : null;
   }
 
   function holderAt(weeks, day) {
@@ -56,10 +57,11 @@
 
   function paneValues(pane, days, store) {
     const rowsOf = day => pane.source === 'holders' ? holderAt(store.holders, day) : store.chips.get(day);
-    const rows = days.map(rowsOf).filter(Boolean);
+    const all = days.map(rowsOf);
+    const rows = all.filter(Boolean);
     const out = {};
     pane.figures.forEach(([key, , , pick]) => {
-      const value = fold(rows.map(pick), pane.fold);
+      const value = fold(all.map(row => row ? pick(row) : null), pane.fold);
       if (value !== null) out[key] = value;
     });
     if (pane.source === 'holders' && rows.length) out.week = rows[rows.length - 1];

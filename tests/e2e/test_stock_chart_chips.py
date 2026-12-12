@@ -16,7 +16,7 @@ from apps.market.models import (
 )
 from tests.api.conftest import add_bars, add_stock
 from tests.e2e.conftest import Seed
-from tests.e2e.test_stock_chart import chart, open_tech
+from tests.e2e.test_stock_chart import chart, drag_right, open_tech
 
 pytestmark = pytest.mark.e2e
 
@@ -104,10 +104,51 @@ def test_the_legend_shows_lots_and_a_dash_for_missing_values(
     expect(legend_value(page, "margin", "融資")).to_have_text("5,000 張")
     expect(legend_value(page, "margin", "融券")).to_have_text("—")
 
-    DailyChip.objects.filter(stock_id="2317", date=chips.days[-1]).update(dealer_hedge_net=-500_000)
+    DailyChip.objects.filter(stock_id="2317", date=chips.days[-1]).update(
+        dealer_hedge_net=-500_000, it_net=-400
+    )
     page.reload()
 
     expect(legend_value(page, "inst", "自營商")).to_have_text("-498 張")
+    expect(legend_value(page, "inst", "投信")).to_have_text("0 張")
+
+
+def test_period_folds_sum_whole_flows_and_keep_the_last_balance(
+    page: Page, live_server: LiveServer, chips: Chips
+) -> None:
+    page.goto(f"{live_server.url}/#stock-2317")
+    folded = page.evaluate(
+        """() => {
+          const store = {chips: new Map([
+            ['2026-11-02', {fi_net: 1000, margin_balance: 9000}],
+            ['2026-11-04', {fi_net: 3000, margin_balance: 5000}],
+            ['2026-11-05', {fi_net: null, margin_balance: null}],
+          ]), holders: []};
+          const pane = key => TwpChips.PANES.find(p => p.key === key);
+          const days = ['2026-11-02', '2026-11-03', '2026-11-04', '2026-11-05'];
+          return [
+            TwpChips.paneValues(pane('inst'), ['2026-11-02', '2026-11-04'], store).fi,
+            TwpChips.paneValues(pane('inst'), days, store).fi,
+            TwpChips.paneValues(pane('margin'), days, store).margin,
+          ];
+        }"""
+    )
+
+    assert folded == [4, None, 5]
+
+
+def test_chip_windows_are_cut_into_three_year_pieces(
+    page: Page, live_server: LiveServer, chips: Chips
+) -> None:
+    page.goto(f"{live_server.url}/#stock-2317")
+
+    pieces = page.evaluate("TwpChips.chunks('2014-02-28', '2021-06-30')")
+
+    assert pieces == [
+        ["2014-02-28", "2017-02-27"],
+        ["2017-02-28", "2020-02-27"],
+        ["2020-02-28", "2021-06-30"],
+    ]
 
 
 def test_the_dividend_yield_is_shown_as_a_percentage(
@@ -188,6 +229,10 @@ def test_event_marks_follow_their_toggles_and_the_info_row_names_them(
     settings(page)
     page.locator("#tech-ind [data-event=revenue]").click()
     expect(chart(page)).to_have_attribute("data-event-marks", "2")
+    monday = saturday + timedelta(days=2)
+    expect(chart(page)).to_have_attribute(
+        "data-event-dates", f"{monday.isoformat()},{chips.days[-1].isoformat()}"
+    )
     page.locator("#tech-ind [data-event=ex_dividend]").click()
     expect(chart(page)).to_have_attribute("data-event-marks", "1")
     expect(page.locator("#tech-info [data-event-kind]")).to_have_count(0)
@@ -204,7 +249,7 @@ def test_a_failed_chip_load_says_so_outside_the_settings_and_keeps_the_price_cha
     page.get_by_role("tab", name="技術線圖").click()
 
     expect(page.locator("#tech-chip-note")).to_be_visible()
-    expect(page.locator("#tech-chip-note")).to_contain_text("籌碼資料載入失敗")
+    expect(page.locator("#tech-chip-note")).to_contain_text("籌碼與事件資料載入失敗")
     expect(page.locator("#tech-ind")).not_to_have_attribute("open", "")
     expect(chart(page)).to_have_attribute("data-bars", str(COUNT))
     expect(legend_value(page, "inst", "外資")).to_have_text("—")
@@ -255,3 +300,20 @@ def test_reset_brings_back_the_ex_dividend_marks_without_a_reload(
     page.locator("#tech-ind-reset").click()
 
     expect(chart(page)).to_have_attribute("data-event-marks", "1")
+
+
+def test_loading_older_bars_fetches_their_chips_too(
+    page: Page, live_server: LiveServer, history: list[date]
+) -> None:
+    page.goto(f"{live_server.url}/#stock-2317")
+    page.evaluate("localStorage.setItem('twp-chart-ind', JSON.stringify({chips: {inst: true}}))")
+    page.reload()
+    page.get_by_role("tab", name="技術線圖").click()
+    expect(chart(page)).to_have_attribute("data-chips-from", history[-1000].isoformat())
+
+    for _ in range(60):
+        if chart(page).get_attribute("data-first") == history[0].isoformat():
+            break
+        drag_right(page)
+
+    expect(chart(page)).to_have_attribute("data-chips-from", history[0].isoformat())

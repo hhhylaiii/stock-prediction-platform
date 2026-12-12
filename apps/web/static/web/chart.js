@@ -146,7 +146,7 @@
 
   function chipText(unit, value) {
     if (typeof value !== 'number' || !isFinite(value)) return '—';
-    if (unit === 'lot') return fmt(Math.round(value), 0) + ' 張';
+    if (unit === 'lot') return fmt(Math.round(value) || 0, 0) + ' 張';
     return fmt(value, 2) + (unit === 'pct' ? '%' : '');
   }
 
@@ -170,7 +170,7 @@
       shortName: p.label,
       precision: p.unit === 'lot' ? 0 : 2,
       figures: p.figures.map(([key, label, type]) => type === 'bar'
-        ? { key: key, title: label + ': ', type: 'bar', baseValue: 0, styles: signed(key) }
+        ? { key: key, title: label + ': ', type: 'bar', baseValue: 0, styles: p.key === 'daytrade' ? () => ({ style: 'fill', color: COLOR.ink4, borderColor: COLOR.ink4 }) : signed(key) }
         : { key: key, title: label + ': ', type: 'line' }),
       calc: list => list.map(() => ({}))
     }));
@@ -299,6 +299,8 @@
       const marks = chart.getOverlays({ groupId: EVENT_GROUP });
       host.dataset.eventMarks = String(marks.length);
       host.dataset.eventTags = marks.map(mark => mark.extendData).join(',');
+      host.dataset.eventDates = marks.map(mark => isoOf(mark.points[0].timestamp)).join(',');
+      host.dataset.chipsFrom = store.from || '';
       const main = chart.getSize('candle_pane', 'main');
       host.dataset.mainHeight = main ? String(Math.round(main.height)) : '';
       pane.querySelectorAll('button[data-period]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.period === opts.period)));
@@ -338,10 +340,10 @@
     const holderWeeks = () => [...store.holders.values()].sort((a, b) => (a.data_date < b.data_date ? -1 : 1));
     const chipStore = () => ({ chips: store.chips, holders: holderWeeks() });
 
-    function chipLegendHtml(bar) {
-      const source = chipStore();
+    function chipLegendHtml(i) {
       return CHIPS.PANES.filter(p => ind.chips[p.key]).map(p => {
-        const values = CHIPS.paneValues(p, daysOf(bar), source);
+        const found = chart.getIndicators({ id: 'chip-' + p.key })[0];
+        const values = found && found.result && found.result[i] ? found.result[i] : {};
         const week = values.week ? '<span class="faint">集保 ' + esc(values.week.data_date) + '，' + esc(values.week.publish_date) + ' 公布</span>' : '';
         let line = 0;
         const colorOf = type => type === 'bar' ? COLOR.ink2 : LINE_COLORS[(line++) % LINE_COLORS.length];
@@ -365,7 +367,7 @@
       const events = list[i] ? eventsAt(list, i) : [];
       info.innerHTML = infoHtml(list[i], list[i - 1], opts.period, opts.basis) +
         events.map(event => '<span class="tech-ev" data-event-kind="' + esc(event.kind) + '">' + esc(CHIPS.eventText(event)) + '</span>').join('');
-      legend.innerHTML = list.length ? legendHtml(i) + (list[i] ? chipLegendHtml(list[i]) : '') : '';
+      legend.innerHTML = list.length ? legendHtml(i) + (list[i] ? chipLegendHtml(i) : '') : '';
     }
 
     function applyChip(p) {
@@ -408,14 +410,16 @@
     async function fetchChips(from, to) {
       const path = kind => 'stocks/' + encodeURIComponent(code) + '/' + kind;
       for (const [start, end] of CHIPS.chunks(from, to)) {
-        const [chips, holders, events] = await Promise.all([
+        const [chips, holders, events] = await Promise.allSettled([
           global.TwpApi.get(path('chips'), { start: start, end: end }),
           global.TwpApi.get(path('holders'), { start: CHIPS.leadOf(start), end: end }),
           global.TwpApi.get(path('events'), { start: start, end: end })
         ]);
-        chips.data.forEach(row => store.chips.set(row.date, row));
-        holders.data.forEach(week => store.holders.set(week.data_date, week));
-        events.data.forEach(event => store.events.set([event.date, event.kind, event.period || ''].join('|'), event));
+        if (chips.status === 'fulfilled') chips.value.data.forEach(row => store.chips.set(row.date, row));
+        if (holders.status === 'fulfilled') holders.value.data.forEach(week => store.holders.set(week.data_date, week));
+        if (events.status === 'fulfilled') events.value.data.forEach(event => store.events.set([event.date, event.kind, event.period || ''].join('|'), event));
+        const failed = [chips, holders, events].find(result => result.status === 'rejected');
+        if (failed) throw failed.reason;
       }
     }
 
@@ -430,7 +434,12 @@
         try {
           for (const [from, to] of gaps) await fetchChips(from, to);
         } catch (err) {
-          if (!disposed) chipNote('籌碼資料載入失敗：' + (err && err.message ? err.message : '發生錯誤。'));
+          if (disposed) return;
+          chipNote('籌碼與事件資料載入失敗：' + (err && err.message ? err.message : '發生錯誤。') + '切換週期或範圍可以重試。');
+          CHIPS.PANES.forEach(applyChip);
+          drawEvents();
+          publish();
+          refresh();
           return;
         }
         if (disposed) return;
