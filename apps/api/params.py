@@ -19,6 +19,11 @@ class PriceQuery(serializers.Serializer[Any]):
     days = serializers.IntegerField(min_value=1, max_value=500, default=60)
 
 
+class BarsQuery(serializers.Serializer[Any]):
+    before = serializers.DateField(required=False)
+    limit = serializers.IntegerField(min_value=1, max_value=1000, default=500)
+
+
 class RunQuery(serializers.Serializer[Any]):
     date = serializers.DateField(required=False)
     scope = serializers.ChoiceField(choices=["day", "covering"], default="day")
