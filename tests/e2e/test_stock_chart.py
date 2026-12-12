@@ -2,7 +2,7 @@ from datetime import date, timedelta
 from typing import Any
 
 import pytest
-from playwright.sync_api import Locator, Page, Route, expect
+from playwright.sync_api import FloatRect, Locator, Page, Route, expect
 from pytest_django.live_server_helper import LiveServer
 
 from tests.api.conftest import add_bars, add_stock
@@ -33,6 +33,14 @@ def history(seeded: Seed) -> list[date]:
 
 def chart(page: Page) -> Locator:
     return page.locator("#tech-chart")
+
+
+def chart_box(page: Page) -> FloatRect:
+    """The chart's box after scrolling it into view, so the mouse can reach it."""
+    chart(page).scroll_into_view_if_needed()
+    box = chart(page).bounding_box()
+    assert box is not None
+    return box
 
 
 def open_tech(page: Page, live_server: LiveServer, code: str = "2317") -> None:
@@ -72,8 +80,7 @@ def row(
 
 
 def drag_right(page: Page, distance: int = 600) -> None:
-    box = chart(page).bounding_box()
-    assert box is not None
+    box = chart_box(page)
     x, y = box["x"] + box["width"] / 3, box["y"] + box["height"] / 2
     page.mouse.move(x, y)
     page.mouse.down()
@@ -345,8 +352,7 @@ def test_the_info_row_follows_the_crosshair_and_returns_to_the_latest_bar(
     open_tech(page, live_server)
     day = page.locator("#tech-info .tech-day")
     expect(day).to_have_text(history[-1].isoformat())
-    box = chart(page).bounding_box()
-    assert box is not None
+    box = chart_box(page)
 
     page.mouse.move(box["x"] + box["width"] / 3, box["y"] + box["height"] / 2)
 
