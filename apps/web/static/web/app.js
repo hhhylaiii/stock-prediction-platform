@@ -6,6 +6,7 @@
   const PRICE_DAYS = 60;
   const HISTORY_HORIZON = 20;
   const HISTORY_ROWS = 8;
+  const { fanOf, fanPoints } = window.TwpForecast;
   const QUALITY_DAYS = 30;
   const SOURCES = { twse: '證交所', tpex: '櫃買中心', finmind: 'FinMind', tdcc: '集保', yahoo: 'Yahoo', datagov: 'data.gov.tw', mops: 'MOPS', stock_master: '股票清單', trading_calendar: '交易日曆', twse_tpex: '證交所／櫃買中心' };
   const RUN_STATUS = { success: ['完成', 'in'], failed: ['失敗', 'warn'], running: ['執行中', 'idle'] };
@@ -824,13 +825,6 @@
     }
   }
 
-  function fanOf(entry) {
-    const p = entry && entry.prediction;
-    if (!p || p.ret_pred === null || p.close === null) return null;
-    const band = entry.horizon === 20 && p.interval ? { low: p.interval.ret_low, high: p.interval.ret_high } : null;
-    return { h: entry.horizon, day: entry.date, date: p.close_date, ret: p.ret_pred, band: band };
-  }
-
   function chartTab() {
     try { return localStorage.getItem('twp-stock-tab') === 'tech' ? 'tech' : 'forecast'; } catch (e) { return 'forecast'; }
   }
@@ -954,19 +948,6 @@
       if (fanOf(entryOf())) drawChart();
     });
     later.history.then(result => { if (token === state.stockToken) showHistory(document.getElementById('history'), result); });
-  }
-
-  function fanPoints(fan, anchor, base) {
-    const steps = [...Array(fan.h + 1).keys()];
-    const at = (t, q) => {
-      const share = t / fan.h;
-      return { i: anchor + t, v: base * (1 + fan.ret * share + (q - fan.ret) * Math.sqrt(share)) };
-    };
-    return {
-      median: steps.map(t => at(t, fan.ret)),
-      top: fan.band ? steps.map(t => at(t, fan.band.high)) : [],
-      bottom: fan.band ? steps.map(t => at(t, fan.band.low)) : []
-    };
   }
 
   function drawPriceChart(host, s, bars, kind, fan) {

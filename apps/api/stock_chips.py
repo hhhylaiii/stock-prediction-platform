@@ -48,7 +48,11 @@ def window(request: Request, stock_id: str) -> tuple[date, date]:
     """The asked window, once the stock exists and the window spans at most 1,000 sessions."""
     query = parse(WindowQuery, request)
     require_stock(stock_id)
-    start, end = query["start"], query["end"]
+    return bounded(query["start"], query["end"])
+
+
+def bounded(start: date, end: date) -> tuple[date, date]:
+    """The window itself, refused when it spans more than 1,000 sessions of the calendar."""
     calendar = load_calendar()
     low, high = max(start, calendar.start), min(end, calendar.end)
     sessions = len(calendar.between(low, high)) if low <= high else 0
