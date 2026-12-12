@@ -14,6 +14,12 @@
   const CANDLE_TYPE = { candle: 'candle_solid', hollow: 'candle_up_stroke', ohlc: 'ohlc', line: 'area', area: 'area' };
   const COLOR = { up: '#E08E8A', down: '#4FAE97', flat: '#A3A19A', ink: '#ECEAE4', ink2: '#A3A19A', ink4: '#6B6A64', grid: '#262625', line: '#2E2E2B', model: '#7FA6D6' };
 
+  const LINE_COLORS = ['#D6B25E', '#B48EAD', '#C9C7C0', '#8FBF9F', '#E3A2C2'];
+  const PALETTES = { EMA: ['#E3A2C2', '#6FC2C9'], BOLL: ['#9A9890', '#E3C77F', '#9A9890'] };
+  const SUB_HEIGHT = 72;
+  const SEPARATOR = 1;
+  const lineStyle = color => ({ style: 'solid', smooth: false, size: 1, dashedValue: [2, 2], color: color });
+
   const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const tsOf = iso => Date.UTC(Number(iso.slice(0, 4)), Number(iso.slice(5, 7)) - 1, Number(iso.slice(8, 10))) - TAIPEI_MS;
   const isoOf = ts => new Date(ts + TAIPEI_MS).toISOString().slice(0, 10);
@@ -80,23 +86,83 @@
       },
       tooltip: { showRule: 'none' }
     },
-    indicator: { tooltip: { showRule: 'none' } },
+    indicator: {
+      tooltip: { showRule: 'none' },
+      lastValueMark: { show: false },
+      lines: LINE_COLORS.map(lineStyle),
+      bars: [{ style: 'fill', borderStyle: 'solid', borderSize: 1, borderDashedValue: [2, 2], upColor: 'rgba(224,142,138,.7)', downColor: 'rgba(79,174,151,.7)', noChangeColor: COLOR.flat }]
+    },
     xAxis: { axisLine: { color: COLOR.line }, tickLine: { color: COLOR.line }, tickText: { color: COLOR.ink2 } },
     yAxis: { axisLine: { color: COLOR.line }, tickLine: { color: COLOR.line }, tickText: { color: COLOR.ink2 } },
-    separator: { color: COLOR.line },
+    separator: { size: SEPARATOR, color: COLOR.line },
     crosshair: {
       horizontal: { line: { color: COLOR.ink4 }, text: { backgroundColor: '#33332F', borderColor: '#33332F', color: COLOR.ink } },
       vertical: { line: { color: COLOR.ink4 }, text: { backgroundColor: '#33332F', borderColor: '#33332F', color: COLOR.ink } }
     }
   };
+  const IND_KEY = 'twp-chart-ind';
+  const PARAM_MAX = 250;
+  const INDICATORS = [
+    { name: 'MA', label: '均線 MA', main: true, params: [5, 10, 20, 60], on: true },
+    { name: 'EMA', label: '指數均線 EMA', main: true, params: [12, 26], on: false },
+    { name: 'BOLL', label: '布林通道 BOLL', main: true, params: [20, 2], on: false },
+    { name: 'VOL', label: '成交量 VOL', main: false, params: [5, 20], on: true },
+    { name: 'MACD', label: 'MACD', main: false, params: [12, 26, 9], on: false },
+    { name: 'KDJ', label: 'KD', main: false, params: [9, 3, 3], on: false },
+    { name: 'RSI', label: 'RSI', main: false, params: [6, 12], on: false }
+  ];
+  const KD_FIGURES = [{ key: 'k', title: 'K: ', type: 'line' }, { key: 'd', title: 'D: ', type: 'line' }];
+  const KDJ_FIGURES = KD_FIGURES.concat([{ key: 'j', title: 'J: ', type: 'line' }]);
+  const validParam = (name, i, v) => typeof v === 'number' && (name === 'BOLL' && i === 1 ? v >= 0.5 && v <= 5 : Number.isInteger(v) && v >= 1 && v <= PARAM_MAX);
+
+  function defaultInd() {
+    const ind = { on: {}, params: {}, j: false };
+    INDICATORS.forEach(d => { ind.on[d.name] = d.on; ind.params[d.name] = d.params.slice(); });
+    return ind;
+  }
+
+  function loadInd(text) {
+    const ind = defaultInd();
+    let saved = null;
+    try { saved = JSON.parse(text || 'null'); } catch (e) { saved = null; }
+    if (!saved || typeof saved !== 'object') return ind;
+    INDICATORS.forEach(d => {
+      if (saved.on && typeof saved.on[d.name] === 'boolean') ind.on[d.name] = saved.on[d.name];
+      const p = saved.params && saved.params[d.name];
+      if (Array.isArray(p) && p.length === d.params.length && p.every((v, i) => validParam(d.name, i, v))) ind.params[d.name] = p.slice();
+    });
+    if (typeof saved.j === 'boolean') ind.j = saved.j;
+    return ind;
+  }
+
+  function legendParts(name, params, r, j) {
+    const v = (x, d) => typeof x === 'number' && isFinite(x) ? fmt(x, d) : '—';
+    const each = (prefix, key, d) => params.map((p, i) => [prefix + p, v(r[key + (i + 1)], d)]);
+    if (name === 'MA') return each('MA', 'ma', 2);
+    if (name === 'EMA') return each('EMA', 'ema', 2);
+    if (name === 'VOL') return each('均量', 'ma', 0);
+    if (name === 'RSI') return each('RSI', 'rsi', 2);
+    if (name === 'BOLL') return [['上軌', v(r.up, 2)], ['中軌', v(r.mid, 2)], ['下軌', v(r.dn, 2)]];
+    if (name === 'MACD') return [['DIF', v(r.dif, 3)], ['MACD', v(r.dea, 3)], ['柱×2', v(r.macd, 3)]];
+    return [['K', v(r.k, 2)], ['D', v(r.d, 2)]].concat(j ? [['J', v(r.j, 2)]] : []);
+  }
+
+  const paramInput = (d, value, i) => '<input type="number" inputmode="decimal" data-param="' + d.name + '" data-i="' + i + '" value="' + value + '"' +
+    (d.name === 'BOLL' && i === 1 ? ' min="0.5" max="5" step="0.1"' : ' min="1" max="' + PARAM_MAX + '" step="1"') + ' aria-label="' + d.label + ' 參數 ' + (i + 1) + '">';
+  const indRowHtml = (d, ind) => '<div class="tech-ind-row"><label><input type="checkbox" data-ind="' + d.name + '"' + (ind.on[d.name] ? ' checked' : '') + '> ' + d.label + '</label>' +
+    '<span class="tech-ind-params">' + ind.params[d.name].map((value, i) => paramInput(d, value, i)).join('') + '</span>' +
+    (d.name === 'KDJ' ? '<label><input type="checkbox" id="tech-kd-j"' + (ind.j ? ' checked' : '') + '> 顯示 J</label>' : '') + '</div>';
+  const indPanelHtml = ind => '<details class="tech-ind" id="tech-ind"><summary>指標設定</summary>' + INDICATORS.map(d => indRowHtml(d, ind)).join('') +
+    '<button type="button" class="ghost" id="tech-ind-reset">恢復預設</button></details>';
+
   const AREA_FILL = [{ offset: 0, color: 'rgba(127,166,214,.02)' }, { offset: 1, color: 'rgba(127,166,214,.26)' }];
 
   const segHtml = (id, label, items, attr) => '<div class="seg" role="group" aria-label="' + label + '" id="' + id + '">' +
     items.map(([key, text]) => '<button type="button" data-' + attr + '="' + key + '" aria-pressed="false">' + text + '</button>').join('') + '</div>';
-  const paneHtml = () => '<div class="tech-bar">' + segHtml('tech-period', '週期', PERIODS, 'period') + segHtml('tech-kind', '圖型', KINDS, 'kind') +
+  const paneHtml = ind => '<div class="tech-bar">' + segHtml('tech-period', '週期', PERIODS, 'period') + segHtml('tech-kind', '圖型', KINDS, 'kind') +
     segHtml('tech-basis', '價格基準', BASES, 'basis') + '<button type="button" class="ghost" id="tech-log" aria-pressed="false">對數座標</button></div>' +
     '<div class="tech-bar">' + segHtml('tech-range', '範圍', RANGES, 'range') + '<button type="button" class="ghost" id="tech-latest">回到最新</button></div>' +
-    '<div class="tech-info" id="tech-info"></div><p class="note" id="tech-status" role="status">載入中…</p>' +
+    indPanelHtml(ind) + '<div class="tech-info" id="tech-info"></div><div class="tech-legend" id="tech-legend"></div><p class="note" id="tech-status" role="status">載入中…</p>' +
     '<div class="tech-chart" id="tech-chart" data-state="loading"></div><p class="note" id="tech-basis-note"></p>';
 
   const fmt = (v, d) => v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
@@ -120,14 +186,17 @@
 
   function mount(pane, code) {
     const lib = global.klinecharts;
-    pane.innerHTML = paneHtml();
+    let ind = loadInd(readStore(IND_KEY));
+    pane.innerHTML = paneHtml(ind);
     const host = pane.querySelector('#tech-chart');
+    const legend = pane.querySelector('#tech-legend');
     const status = pane.querySelector('#tech-status');
     const info = pane.querySelector('#tech-info');
     const opts = { period: 'day', kind: 'candle', basis: 'raw', log: false, range: '' };
     const data = { rows: [], first: null, anchor: null, adjustedTo: null, next: undefined, pending: null };
     let generation = 0;
     let disposed = false;
+    let hover;
 
     const show = (text, isError) => { status.textContent = text; status.hidden = !text; status.setAttribute('role', isError ? 'alert' : 'status'); };
     if (!lib) {
@@ -163,17 +232,62 @@
       host.dataset.first = list.length ? list[0].date : '';
       host.dataset.from = list.length ? at(range.from).date : '';
       host.dataset.to = list.length ? at(range.to - 1).last : '';
-      pane.querySelectorAll('[data-period]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.period === opts.period)));
-      pane.querySelectorAll('[data-kind]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.kind === opts.kind)));
-      pane.querySelectorAll('[data-basis]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.basis === opts.basis)));
-      pane.querySelectorAll('[data-range]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.range === opts.range)));
+      host.dataset.indicators = chart.getIndicators().map(i => i.name + ':' + i.calcParams.join('/')).sort().join(',');
+      const kd = chart.getIndicators({ id: 'ind-KDJ' })[0];
+      host.dataset.kdLines = kd ? String(kd.figures.length) : '';
+      const main = chart.getSize('candle_pane', 'main');
+      host.dataset.mainHeight = main ? String(Math.round(main.height)) : '';
+      pane.querySelectorAll('button[data-period]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.period === opts.period)));
+      pane.querySelectorAll('button[data-kind]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.kind === opts.kind)));
+      pane.querySelectorAll('button[data-basis]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.basis === opts.basis)));
+      pane.querySelectorAll('button[data-range]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.range === opts.range)));
       pane.querySelector('#tech-log').setAttribute('aria-pressed', String(opts.log));
+    }
+
+    function legendHtml(i) {
+      return INDICATORS.filter(d => ind.on[d.name]).map(d => {
+        const found = chart.getIndicators({ id: 'ind-' + d.name })[0];
+        const row = found && found.result && found.result[i] ? found.result[i] : {};
+        const parts = legendParts(d.name, ind.params[d.name], row, ind.j);
+        const colors = PALETTES[d.name] || LINE_COLORS;
+        return '<span data-legend="' + d.name + '"><i>' + esc(d.label) + '</i>' + parts.map(([key, value], n) =>
+          '<span data-key="' + esc(key) + '">' + esc(key) + ' <b style="color:' + colors[n % colors.length] + '">' + value + '</b></span>').join('') + '</span>';
+      }).join('');
     }
 
     function showInfo(index) {
       const list = chart.getDataList();
       const i = index === undefined ? list.length - 1 : index;
       info.innerHTML = infoHtml(list[i], list[i - 1], opts.period, opts.basis);
+      legend.innerHTML = list.length ? legendHtml(i) : '';
+    }
+
+    function refresh() {
+      showInfo(hover);
+      setTimeout(() => { if (!disposed) { showInfo(hover); publish(); } }, 0);
+    }
+
+    function applyIndicator(d) {
+      const id = 'ind-' + d.name;
+      const exists = chart.getIndicators({ id: id }).length > 0;
+      if (!ind.on[d.name]) { if (exists) chart.removeIndicator({ id: id }); return; }
+      const paneId = d.main ? 'candle_pane' : 'tech-' + d.name.toLowerCase();
+      const create = { name: d.name, id: id, paneId: paneId, calcParams: ind.params[d.name].slice() };
+      if (d.name === 'KDJ') create.figures = ind.j ? KDJ_FIGURES : KD_FIGURES;
+      if (PALETTES[d.name]) create.styles = { lines: PALETTES[d.name].map(lineStyle) };
+      if (exists) { chart.overrideIndicator(create); return; }
+      chart.createIndicator(create, d.main);
+      if (!d.main) chart.setPaneOptions({ id: paneId, height: SUB_HEIGHT, minHeight: SUB_HEIGHT });
+    }
+
+    function fitPanes() {
+      const subs = INDICATORS.filter(d => !d.main && ind.on[d.name]).length;
+      host.style.setProperty('--panes-extra', subs * (SUB_HEIGHT + SEPARATOR) + 'px');
+      chart.resize();
+    }
+
+    function saveInd() {
+      try { global.localStorage.setItem(IND_KEY, JSON.stringify(ind)); } catch (e) { return; }
     }
 
     function fetchOlder() {
@@ -233,12 +347,13 @@
           if (moved) { reset(); return; }
           const bars = built().filter(bar => !oldest || bar.timestamp < oldest.timestamp);
           params.callback(bars, { forward: more(), backward: false });
+          if (hover !== undefined) hover += bars.length;
         } else {
           params.callback([], false);
           return;
         }
         publish();
-        showInfo();
+        refresh();
       } catch (err) {
         if (mine !== generation || disposed) return;
         params.callback([], { forward: false, backward: false });
@@ -249,6 +364,7 @@
 
     function reset() {
       generation += 1;
+      hover = undefined;
       const current = chart.getPeriod();
       if (current && current.type === opts.period) chart.resetData();
       else chart.setPeriod({ type: opts.period, span: 1 });
@@ -300,6 +416,35 @@
       else if (b.dataset.range) pickRange(b.dataset.range);
       else if (b.id === 'tech-log') { opts.log = !opts.log; chart.overrideYAxis({ paneId: 'candle_pane', name: opts.log ? 'logarithm' : 'normal' }); publish(); }
       else if (b.id === 'tech-latest') chart.scrollToRealTime(200);
+      else if (b.id === 'tech-ind-reset') {
+        ind = defaultInd();
+        saveInd();
+        pane.querySelector('#tech-ind').outerHTML = indPanelHtml(ind);
+        pane.querySelector('#tech-ind').open = true;
+        INDICATORS.forEach(applyIndicator);
+        fitPanes();
+        publish();
+        refresh();
+      }
+    });
+
+    pane.addEventListener('change', e => {
+      const t = e.target;
+      const name = t.dataset.ind || t.dataset.param || (t.id === 'tech-kd-j' ? 'KDJ' : '');
+      const d = INDICATORS.find(item => item.name === name);
+      if (!d) return;
+      if (t.dataset.ind) ind.on[name] = t.checked;
+      else if (t.id === 'tech-kd-j') ind.j = t.checked;
+      else {
+        const i = Number(t.dataset.i), v = Number(t.value);
+        if (t.value === '' || !validParam(name, i, v)) { t.value = String(ind.params[name][i]); return; }
+        ind.params[name][i] = v;
+      }
+      saveInd();
+      applyIndicator(d);
+      fitPanes();
+      publish();
+      refresh();
     });
 
     chart.subscribeAction('onCrosshairChange', c => {
@@ -307,13 +452,15 @@
       const point = chart.convertFromPixel([{ x: c.x }], { paneId: 'candle_pane' });
       const index = (Array.isArray(point) ? point[0] : point).dataIndex;
       const last = chart.getDataList().length - 1;
-      if (typeof index === 'number') showInfo(Math.min(last, Math.max(0, index)));
+      if (typeof index === 'number') { hover = Math.min(last, Math.max(0, index)); showInfo(hover); }
     });
     chart.subscribeAction('onVisibleRangeChange', publish);
-    host.addEventListener('mouseleave', () => showInfo());
-    const watcher = typeof ResizeObserver === 'function' ? new ResizeObserver(() => chart.resize()) : null;
+    host.addEventListener('mouseleave', () => { hover = undefined; showInfo(); });
+    const watcher = typeof ResizeObserver === 'function' ? new ResizeObserver(() => { chart.resize(); refresh(); }) : null;
     if (watcher) watcher.observe(host);
 
+    INDICATORS.forEach(applyIndicator);
+    fitPanes();
     chart.setSymbol({ ticker: code, pricePrecision: 2, volumePrecision: 0 });
     reset();
     chart.setDataLoader({ getBars: getBars });
@@ -325,5 +472,9 @@
     };
   }
 
-  global.TwpChart = { mount: mount, series: series, rangeStart: rangeStart, infoHtml: infoHtml };
+  function readStore(key) {
+    try { return global.localStorage.getItem(key); } catch (e) { return null; }
+  }
+
+  global.TwpChart = { mount: mount, series: series, rangeStart: rangeStart, infoHtml: infoHtml, loadInd: loadInd };
 })(window);
