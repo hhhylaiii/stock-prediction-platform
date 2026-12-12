@@ -280,7 +280,8 @@
     registerForecast(lib);
     let fanKey = '';
     let fanH = 0;
-    const gap = () => RIGHT_GAP + (fanH ? (fanH + 1) * chart.getBarSpace().bar : 0);
+    const gapFor = h => RIGHT_GAP + (h ? (h + 1) * chart.getBarSpace().bar : 0);
+    const gap = () => gapFor(fanH);
     let comparing = null;
     let compareFrom = -1;
     const axisName = () => (comparing ? 'percentage' : opts.log ? 'logarithm' : 'normal');
@@ -406,6 +407,7 @@
       host.dataset.range = opts.range;
       host.dataset.first = list.length ? list[0].date : '';
       host.dataset.from = list.length ? at(range.from).date : '';
+      host.dataset.shownFrom = list.length ? at(Math.max(range.from, range.realFrom)).date : '';
       host.dataset.to = list.length ? at(range.to - 1).last : '';
       host.dataset.indicators = chart.getIndicators().filter(i => i.id.indexOf('fc-') !== 0).map(i => i.name + ':' + i.calcParams.join('/')).sort().join(',');
       const kd = chart.getIndicators({ id: 'ind-KDJ' })[0];
@@ -727,13 +729,13 @@
       let space = MIN_SPACE;
       for (const [period] of PERIODS) {
         opts.period = period;
-        const room = period === 'day' && fanH ? fanH + 1 : 0;
+        const room = period === 'day' && fc.dayFan() ? fc.dayFan() + 1 : 0;
         space = width / Math.max(built().filter(bar => bar.last >= start).length + room, 1);
         if (space >= MIN_SPACE) break;
       }
       reset();
       chart.setBarSpace(Math.min(MAX_SPACE, Math.max(MIN_SPACE, space)));
-      chart.setOffsetRightDistance(opts.period === 'day' ? gap() : RIGHT_GAP);
+      chart.setOffsetRightDistance(opts.period === 'day' ? gapFor(fc.dayFan()) : RIGHT_GAP);
       chart.scrollToRealTime();
     }
 

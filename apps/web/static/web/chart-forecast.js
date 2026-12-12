@@ -36,9 +36,10 @@
     const out = [];
     let at = 0;
     let last = null;
+    const end = series.length ? series[series.length - 1].date : '';
     bars.forEach(bar => {
       while (at < series.length && series[at].date <= bar.last) { last = series[at].close; at += 1; }
-      out.push(last);
+      out.push(bar.date > end ? null : last);
     });
     return out;
   }
@@ -90,6 +91,8 @@
     const failure = (what, err) => what + '載入失敗：' + (err && err.message ? err.message : '發生錯誤。');
     const q = selector => o.pane.querySelector(selector);
     let generation = 0;
+    let alive = true;
+    let extending = null;
 
     function paint() {
       const ready = new Set(state.entries.filter(entry => fanOf(entry)).map(entry => entry.horizon));
@@ -109,7 +112,7 @@
         c && c.rows.length && firstShown && c.rows[0].date > firstShown ? c.name + ' 的資料從 ' + c.rows[0].date + ' 才有，比較線從那天的本股價位起算。' : '',
         wanted && !(o.period() === 'day' && o.basis() === 'adjusted') ? '預測扇形只在日 K、還原權息下顯示（預測是還原後的報酬）。' : '',
         wanted && o.period() === 'day' && o.basis() === 'adjusted' && !state.shown ? '最新的預測對不上圖上的 K 棒，這次不畫扇形。' : '',
-        state.loaded && !ready.size ? '這檔目前沒有預測。' : ''
+        state.loaded && !ready.size && !messages.predictions ? '這檔目前沒有預測。' : ''
       ].filter(Boolean);
       const note = q('#tech-fc-note');
       note.textContent = notes.join(' ');
@@ -119,6 +122,11 @@
 
     function entry() {
       return state.entries.find(item => item.horizon === state.horizon) || null;
+    }
+
+    function dayFan() {
+      const fan = state.fan && o.basis() === 'adjusted' ? fanOf(entry()) : null;
+      return fan ? fan.h : 0;
     }
 
     function drawFan() {
@@ -134,14 +142,16 @@
 
     async function drawPast() {
       const h = state.horizon;
-      if (!state.past || h === null) { o.past([], h); return; }
+      if (!state.past || h === null) { messages.past = ''; o.past([], h); return; }
       try {
         await loadPast(h);
       } catch (err) {
+        if (!alive) return;
         messages.past = failure('過去預測', err);
         paint();
         return;
       }
+      if (!alive) return;
       messages.past = '';
       if (h === state.horizon && state.past) o.past(state.rows.get(h), h);
       paint();
@@ -201,15 +211,16 @@
         return;
       }
       const span = o.span();
-      if (!span) return;
+      state.waiting = !span;
+      if (!span) { messages.compare = 'K 棒載入後就會比較。'; paint(); return; }
       try {
         const rows = await seriesOf(kind, code, span[0], span[1]);
-        if (mine !== generation) return;
+        if (!alive || mine !== generation) return;
         const name = kind === 'stock' ? code : COMPARES.find(([key]) => key === kind)[1];
         state.compare = { kind: kind, code: code, name: name, rows: rows, from: span[0] };
         o.compare({ name: name, series: compareSeries() });
       } catch (err) {
-        if (mine !== generation) return;
+        if (!alive || mine !== generation) return;
         state.compare = null;
         o.compare(null);
         messages.compare = err && err.status === 404 ? '比較資料載入失敗：找不到 ' + (code || kind) + '。' : failure('比較資料', err);
@@ -223,15 +234,24 @@
       const oldest = c.rows.length ? c.rows[0].date : c.from;
       try {
         const rows = c.kind === 'stock' ? await seriesOf('stock', c.code, span[0], null, oldest) : await seriesOf(c.kind, '', span[0], oldest);
-        if (mine !== generation || state.compare !== c) return;
+        if (!alive || mine !== generation || state.compare !== c) return;
         c.rows = rows.filter(row => row.date < oldest).concat(c.rows);
         c.from = span[0];
         messages.compare = '';
         o.compare({ name: c.name, series: compareSeries() });
       } catch (err) {
-        if (mine === generation) messages.compare = failure('比較資料', err);
+        if (!alive || mine !== generation) return;
+        c.failed = true;
+        messages.compare = failure('比較資料', err) + '重新選一次比較可以重試。';
       }
       paint();
+    }
+
+    function maybeExtend() {
+      const span = o.span();
+      const c = state.compare;
+      if (!alive || extending || !c || c.failed || !span || span[0] >= c.from) return;
+      extending = extendCompare(span).finally(() => { extending = null; maybeExtend(); });
     }
 
     function snapshot() {
@@ -274,6 +294,7 @@
         } catch (err) {
           messages.predictions = failure('預測', err);
         }
+        if (!alive) return;
         state.loaded = true;
         const ready = state.entries.filter(item => fanOf(item)).map(item => item.horizon);
         state.horizon = ready.includes(20) ? 20 : ready.length ? ready[0] : null;
@@ -284,13 +305,14 @@
       bars: () => {
         drawFan();
         drawPast();
-        const span = o.span();
-        if (state.compare && span && span[0] < state.compare.from) extendCompare(span);
-        else if (state.compare) o.compare({ name: state.compare.name, series: compareSeries() });
+        if (state.waiting) { pickCompare(); return; }
+        if (state.compare) o.compare({ name: state.compare.name, series: compareSeries() });
+        maybeExtend();
         paint();
       },
       pastAt: (bar, prevLast) => (state.past && state.horizon !== null && state.rows.has(state.horizon) ? pastAt(state.rows.get(state.horizon), bar, prevLast).map(row => historyText(row, state.horizon)) : []),
-      destroy: () => global.document.removeEventListener('fullscreenchange', onFull),
+      dayFan: dayFan,
+      destroy: () => { alive = false; generation += 1; global.document.removeEventListener('fullscreenchange', onFull); },
       dataset: () => ({
         fcHorizon: state.horizon === null ? '' : String(state.horizon),
         fcFan: String(state.shown),
