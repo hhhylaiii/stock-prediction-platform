@@ -14,7 +14,10 @@
   const CANDLE_TYPE = { candle: 'candle_solid', hollow: 'candle_up_stroke', ohlc: 'ohlc', line: 'area', area: 'area' };
   const COLOR = { up: '#E08E8A', down: '#4FAE97', flat: '#A3A19A', ink: '#ECEAE4', ink2: '#A3A19A', ink4: '#6B6A64', grid: '#262625', line: '#2E2E2B', model: '#7FA6D6' };
 
-  const LINE_COLORS = ['#D6B25E', '#7FA6D6', '#B48EAD', '#C9C7C0', '#8FBF9F'];
+  const LINE_COLORS = ['#D6B25E', '#B48EAD', '#C9C7C0', '#8FBF9F', '#E3A2C2'];
+  const PALETTES = { EMA: ['#E3A2C2', '#6FC2C9'], BOLL: ['#9A9890', '#E3C77F', '#9A9890'] };
+  const SUB_HEIGHT = 72;
+  const lineStyle = color => ({ style: 'solid', smooth: false, size: 1, dashedValue: [2, 2], color: color });
 
   const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const tsOf = iso => Date.UTC(Number(iso.slice(0, 4)), Number(iso.slice(5, 7)) - 1, Number(iso.slice(8, 10))) - TAIPEI_MS;
@@ -85,7 +88,7 @@
     indicator: {
       tooltip: { showRule: 'none' },
       lastValueMark: { show: false },
-      lines: LINE_COLORS.map(color => ({ style: 'solid', smooth: false, size: 1, dashedValue: [2, 2], color: color })),
+      lines: LINE_COLORS.map(lineStyle),
       bars: [{ style: 'fill', borderStyle: 'solid', borderSize: 1, borderDashedValue: [2, 2], upColor: 'rgba(224,142,138,.7)', downColor: 'rgba(79,174,151,.7)', noChangeColor: COLOR.flat }]
     },
     xAxis: { axisLine: { color: COLOR.line }, tickLine: { color: COLOR.line }, tickText: { color: COLOR.ink2 } },
@@ -139,7 +142,7 @@
     if (name === 'VOL') return each('均量', 'ma', 0);
     if (name === 'RSI') return each('RSI', 'rsi', 2);
     if (name === 'BOLL') return [['上軌', v(r.up, 2)], ['中軌', v(r.mid, 2)], ['下軌', v(r.dn, 2)]];
-    if (name === 'MACD') return [['DIF', v(r.dif, 3)], ['DEA', v(r.dea, 3)], ['MACD', v(r.macd, 3)]];
+    if (name === 'MACD') return [['DIF', v(r.dif, 3)], ['MACD', v(r.dea, 3)], ['柱×2', v(r.macd, 3)]];
     return [['K', v(r.k, 2)], ['D', v(r.d, 2)]].concat(j ? [['J', v(r.j, 2)]] : []);
   }
 
@@ -229,6 +232,10 @@
       host.dataset.from = list.length ? at(range.from).date : '';
       host.dataset.to = list.length ? at(range.to - 1).last : '';
       host.dataset.indicators = chart.getIndicators().map(i => i.name + ':' + i.calcParams.join('/')).sort().join(',');
+      const kd = chart.getIndicators({ id: 'ind-KDJ' })[0];
+      host.dataset.kdLines = kd ? String(kd.figures.length) : '';
+      const main = chart.getSize('candle_pane', 'main');
+      host.dataset.mainHeight = main ? String(Math.round(main.height)) : '';
       pane.querySelectorAll('button[data-period]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.period === opts.period)));
       pane.querySelectorAll('button[data-kind]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.kind === opts.kind)));
       pane.querySelectorAll('button[data-basis]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.basis === opts.basis)));
@@ -241,8 +248,9 @@
         const found = chart.getIndicators({ id: 'ind-' + d.name })[0];
         const row = found && found.result && found.result[i] ? found.result[i] : {};
         const parts = legendParts(d.name, ind.params[d.name], row, ind.j);
+        const colors = PALETTES[d.name] || LINE_COLORS;
         return '<span data-legend="' + d.name + '"><i>' + esc(d.label) + '</i>' + parts.map(([key, value], n) =>
-          '<span data-key="' + esc(key) + '">' + esc(key) + ' <b style="color:' + LINE_COLORS[n % LINE_COLORS.length] + '">' + value + '</b></span>').join('') + '</span>';
+          '<span data-key="' + esc(key) + '">' + esc(key) + ' <b style="color:' + colors[n % colors.length] + '">' + value + '</b></span>').join('') + '</span>';
       }).join('');
     }
 
@@ -262,10 +270,19 @@
       const id = 'ind-' + d.name;
       const exists = chart.getIndicators({ id: id }).length > 0;
       if (!ind.on[d.name]) { if (exists) chart.removeIndicator({ id: id }); return; }
-      const create = { name: d.name, id: id, paneId: d.main ? 'candle_pane' : 'tech-' + d.name.toLowerCase(), calcParams: ind.params[d.name].slice() };
+      const paneId = d.main ? 'candle_pane' : 'tech-' + d.name.toLowerCase();
+      const create = { name: d.name, id: id, paneId: paneId, calcParams: ind.params[d.name].slice() };
       if (d.name === 'KDJ') create.figures = ind.j ? KDJ_FIGURES : KD_FIGURES;
-      if (exists) chart.overrideIndicator(create);
-      else chart.createIndicator(create, d.main);
+      if (PALETTES[d.name]) create.styles = { lines: PALETTES[d.name].map(lineStyle) };
+      if (exists) { chart.overrideIndicator(create); return; }
+      chart.createIndicator(create, d.main);
+      if (!d.main) chart.setPaneOptions({ id: paneId, height: SUB_HEIGHT, minHeight: SUB_HEIGHT });
+    }
+
+    function fitPanes() {
+      const subs = INDICATORS.filter(d => !d.main && ind.on[d.name]).length;
+      host.style.setProperty('--subpanes', String(subs));
+      chart.resize();
     }
 
     function saveInd() {
@@ -329,6 +346,7 @@
           if (moved) { reset(); return; }
           const bars = built().filter(bar => !oldest || bar.timestamp < oldest.timestamp);
           params.callback(bars, { forward: more(), backward: false });
+          if (hover !== undefined) hover += bars.length;
         } else {
           params.callback([], false);
           return;
@@ -403,6 +421,7 @@
         pane.querySelector('#tech-ind').outerHTML = indPanelHtml(ind);
         pane.querySelector('#tech-ind').open = true;
         INDICATORS.forEach(applyIndicator);
+        fitPanes();
         publish();
         refresh();
       }
@@ -422,6 +441,7 @@
       }
       saveInd();
       applyIndicator(d);
+      fitPanes();
       publish();
       refresh();
     });
@@ -439,6 +459,7 @@
     if (watcher) watcher.observe(host);
 
     INDICATORS.forEach(applyIndicator);
+    fitPanes();
     chart.setSymbol({ ticker: code, pricePrecision: 2, volumePrecision: 0 });
     reset();
     chart.setDataLoader({ getBars: getBars });

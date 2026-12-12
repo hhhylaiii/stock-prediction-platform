@@ -25,7 +25,7 @@ def wave(n: int) -> float:
 
 @pytest.fixture
 def closes(seeded: Seed) -> list[float]:
-    """80 weekday bars of a second stock on a fixed wave; highs and lows sit 2 away."""
+    """80 weekday bars of 2317 on a fixed wave; highs and lows sit 2 away."""
     days: list[date] = []
     day = seeded.last_session
     while len(days) < COUNT:
@@ -67,14 +67,42 @@ def wilder_rsi(values: list[float], n: int) -> float:
     return 100 - 100 / (1 + gain / loss)
 
 
+def ema_seeded(values: list[float], n: int) -> list[float | None]:
+    """EMA with weight 2/(n+1), seeded by the simple mean of its first n values."""
+    out: list[float | None] = [None] * (n - 1)
+    out.append(sum(values[:n]) / n)
+    for value in values[n:]:
+        previous = out[-1]
+        assert previous is not None
+        out.append((2 * value + (n - 1) * previous) / (n + 1))
+    return out
+
+
+def macd(values: list[float], fast: int = 12, slow: int = 26, signal: int = 9) -> tuple[float, ...]:
+    """DIF, its signal line seeded by the mean of the first DIFs, and the bar (DIF-signal)*2."""
+    short, long = ema_seeded(values, fast), ema_seeded(values, slow)
+    pairs = zip(short[slow - 1 :], long[slow - 1 :], strict=True)
+    difs = [a - b for a, b in pairs if a is not None and b is not None]
+    dea = sum(difs[:signal]) / signal
+    for dif in difs[signal:]:
+        dea = (2 * dif + (signal - 1) * dea) / (signal + 1)
+    return difs[-1], dea, (difs[-1] - dea) * 2
+
+
+def bollinger_upper(values: list[float], n: int, width: float) -> float:
+    window = values[-n:]
+    mid = sum(window) / n
+    return mid + width * math.sqrt(sum((v - mid) ** 2 for v in window) / n)
+
+
 def shown(page: Page, key: str) -> Locator:
     return page.locator(f'#tech-legend [data-key="{key}"] b')
 
 
-def assert_close(page: Page, key: str, expected: float) -> None:
+def assert_close(page: Page, key: str, expected: float, tolerance: float = TOLERANCE) -> None:
     expect(shown(page, key)).not_to_have_text("—")
     value = float(shown(page, key).inner_text().replace(",", ""))
-    assert abs(value - expected) <= TOLERANCE, (key, value, expected)
+    assert abs(value - expected) <= tolerance, (key, value, expected)
 
 
 def settings(page: Page) -> None:
@@ -114,6 +142,34 @@ def test_kd_and_rsi_match_their_textbook_formulas_on_the_last_bar(
     assert_close(page, "RSI6", wilder_rsi(closes, 6))
     assert_close(page, "RSI12", wilder_rsi(closes, 12))
     expect(shown(page, "J")).to_have_count(0)
+    expect(chart(page)).to_have_attribute("data-kd-lines", "2")
+
+
+def test_macd_and_bollinger_match_their_textbook_formulas_on_the_last_bar(
+    page: Page, live_server: LiveServer, closes: list[float]
+) -> None:
+    open_tech(page, live_server)
+    settings(page)
+    toggle(page, "MACD")
+    toggle(page, "BOLL")
+    width = page.locator("#tech-ind [data-param=BOLL][data-i='1']")
+
+    width.fill("2.5")
+    width.blur()
+
+    dif, signal, bar = macd(closes)
+    expect(chart(page)).to_have_attribute(
+        "data-indicators", "BOLL:20/2.5,MA:5/10/20/60,MACD:12/26/9,VOL:5/20"
+    )
+    assert_close(page, "DIF", dif, 0.00051)
+    assert_close(page, "MACD", signal, 0.00051)
+    assert_close(page, "柱×2", bar, 0.00051)
+    assert_close(page, "上軌", bollinger_upper(closes, 20, 2.5))
+    width.fill("0.4")
+    width.blur()
+    expect(width).to_have_value("2.5")
+    saved = json.loads(page.evaluate("localStorage.getItem('twp-chart-ind')"))
+    assert saved["params"]["BOLL"] == [20, 2.5]
 
 
 def test_toggles_parameters_and_j_are_saved_for_the_next_visit(
@@ -130,6 +186,7 @@ def test_toggles_parameters_and_j_are_saved_for_the_next_visit(
     page.locator("#tech-ind [data-param=MA][data-i='2']").blur()
 
     expect(chart(page)).to_have_attribute("data-indicators", "KDJ:9/3/3,MA:5/10/15/60")
+    expect(chart(page)).to_have_attribute("data-kd-lines", "3")
     saved = json.loads(page.evaluate("localStorage.getItem('twp-chart-ind')"))
     assert saved["on"]["VOL"] is False
     assert saved["on"]["KDJ"] is True
@@ -182,6 +239,28 @@ def test_every_indicator_can_be_drawn_and_reset_restores_the_defaults(
     expect(chart(page)).to_have_attribute("data-indicators", "MA:5/10/20/60,VOL:5/20")
     saved = json.loads(page.evaluate("localStorage.getItem('twp-chart-ind')"))
     assert saved["on"]["EMA"] is False
+    expect(page.locator("#tech-ind [data-ind=EMA]")).not_to_be_checked()
+    expect(page.locator("#tech-ind [data-ind=MA]")).to_be_checked()
+    expect(page.locator("#tech-ind [data-param=MA][data-i='2']")).to_have_value("20")
+
+
+def test_every_lower_pane_on_a_phone_leaves_the_price_pane_its_height(
+    page: Page, live_server: LiveServer, closes: list[float]
+) -> None:
+    page.set_viewport_size({"width": 390, "height": 844})
+    open_tech(page, live_server)
+    alone = int(chart(page).get_attribute("data-main-height") or 0)
+    settings(page)
+
+    for name in ("MACD", "KDJ", "RSI"):
+        toggle(page, name)
+
+    expect(chart(page)).to_have_attribute(
+        "data-indicators", "KDJ:9/3/3,MA:5/10/20/60,MACD:12/26/9,RSI:6/12,VOL:5/20"
+    )
+    page.wait_for_timeout(100)
+    assert int(chart(page).get_attribute("data-main-height") or 0) >= alone - 2
+    assert alone >= 250
 
 
 def test_a_damaged_setting_falls_back_to_the_defaults(
