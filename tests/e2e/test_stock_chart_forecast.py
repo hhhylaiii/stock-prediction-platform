@@ -1,6 +1,7 @@
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import pytest
 from playwright.sync_api import Page, Route, expect
@@ -168,7 +169,9 @@ def test_a_snapshot_downloads_a_png(
 
     path = tmp_path / "shot.png"
     download.value.save_as(path)
-    assert download.value.suggested_filename.startswith("twp-2330-")
+    today = page.evaluate("TwpChartData.isoOf(Date.now())")
+    assert today == datetime.now(ZoneInfo("Asia/Taipei")).date().isoformat()
+    assert download.value.suggested_filename == f"twp-2330-{today}.png"
     assert path.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
 
 
@@ -177,9 +180,13 @@ def test_fullscreen_takes_the_chart_pane(
 ) -> None:
     open_tech(page, live_server, "2330")
 
+    page.set_viewport_size({"width": 1280, "height": 1200})
+    before = int(chart(page).get_attribute("data-main-height") or 0)
     page.locator("#tech-fc-bar [data-fc-act=full]").click()
 
     expect(page.locator("#tech-fc-bar [data-fc-act=full]")).to_have_text("離開全螢幕")
+    expect(chart(page)).not_to_have_attribute("data-main-height", str(before))
+    assert int(chart(page).get_attribute("data-main-height") or 0) > before
     assert page.evaluate("document.fullscreenElement && document.fullscreenElement.id") == (
         "tech-pane"
     )
@@ -311,3 +318,84 @@ def test_a_failed_past_load_clears_its_note_once_it_loads(
 
     expect(chart(page)).to_have_attribute("data-past-marks", "2")
     expect(page.locator("#tech-fc-note")).not_to_contain_text("過去預測載入失敗")
+
+
+def test_a_day_range_picked_from_adjusted_week_bars_keeps_its_first_bar(
+    page: Page, live_server: LiveServer, predicted: Seed
+) -> None:
+    open_tech(page, live_server, "2330")
+    adjusted(page)
+    page.locator("#tech-period [data-period=week]").click()
+    expect(chart(page)).to_have_attribute("data-fan-marks", "0")
+    last = predicted.last_session.isoformat()
+
+    page.locator("#tech-range [data-range='1m']").click()
+
+    expect(chart(page)).to_have_attribute("data-period", "day")
+    expect(chart(page)).to_have_attribute("data-fan-marks", "1")
+    expect(chart(page)).to_have_attribute("data-fan-room", "true")
+    start = page.evaluate(f"TwpChart.rangeStart('1m', '{last}', null)")
+    days = [day.isoformat() for day in predicted.sessions]
+    index = next(n for n, day in enumerate(days) if day >= start)
+    assert chart(page).get_attribute("data-shown-from") in days[index - 2 : index + 3]
+
+
+def test_unchecking_past_predictions_clears_their_failure(
+    page: Page, live_server: LiveServer, matured: Seed
+) -> None:
+    page.route(
+        "**/api/stocks/2330/history?*",
+        lambda route: (
+            route.continue_()
+            if "page_size=8" in route.request.url
+            else route.fulfill(status=500, body="down")
+        ),
+    )
+    open_tech(page, live_server, "2330")
+    past = page.locator("#tech-fc-bar [data-fc=past]")
+
+    past.check()
+    expect(page.locator("#tech-fc-note")).to_contain_text("過去預測載入失敗")
+    past.uncheck()
+
+    expect(page.locator("#tech-fc-note")).not_to_contain_text("過去預測載入失敗")
+
+
+def test_a_failed_forecast_load_does_not_claim_there_is_none(
+    page: Page, live_server: LiveServer, predicted: Seed
+) -> None:
+    page.route(
+        "**/api/stocks/2330/predictions",
+        lambda route: (
+            route.fulfill(status=500, body="down")
+            if page.locator("#tech-pane").is_visible()
+            else route.continue_()
+        ),
+    )
+    open_tech(page, live_server, "2330")
+
+    expect(page.locator("#tech-fc-note")).to_contain_text("預測載入失敗")
+    expect(page.locator("#tech-fc-note")).not_to_contain_text("這檔目前沒有預測")
+
+
+def test_past_marks_follow_week_bars(page: Page, live_server: LiveServer, matured: Seed) -> None:
+    open_tech(page, live_server, "2330")
+    page.locator("#tech-fc-bar [data-fc=past]").check()
+    expect(chart(page)).to_have_attribute("data-past-marks", "2")
+
+    page.locator("#tech-period [data-period=week]").click()
+
+    expect(chart(page)).to_have_attribute("data-period", "week")
+    expect(chart(page)).to_have_attribute("data-past-marks", "2")
+
+
+def test_the_compare_line_stops_where_its_data_stops(
+    page: Page, live_server: LiveServer, predicted: Seed
+) -> None:
+    seed_taiex(predicted.sessions[:-1])
+    open_tech(page, live_server, "2330")
+
+    page.locator("#tech-compare").select_option("TAIEX")
+
+    expect(chart(page)).to_have_attribute("data-compare-first", "0")
+    expect(chart(page)).to_have_attribute("data-compare-last", "")
