@@ -354,3 +354,95 @@ def test_the_info_row_follows_the_crosshair_and_returns_to_the_latest_bar(
     assert day.inner_text() in {d.isoformat() for d in history}
     page.mouse.move(box["x"] + box["width"] / 3, box["y"] - 40)
     expect(day).to_have_text(history[-1].isoformat())
+
+
+def test_range_starts_clamp_to_the_end_of_a_shorter_month(
+    page: Page, live_server: LiveServer, seeded: Seed
+) -> None:
+    page.goto(f"{live_server.url}/#stock-2330")
+    cases = {
+        ("1m", "2026-03-31"): "2026-03-01",
+        ("1m", "2026-10-31"): "2026-10-01",
+        ("3m", "2026-11-30"): "2026-08-31",
+        ("6m", "2026-08-31"): "2026-03-01",
+        ("1y", "2028-02-29"): "2027-03-01",
+        ("5y", "2026-12-11"): "2021-12-12",
+        ("ytd", "2026-12-11"): "2026-01-01",
+    }
+
+    starts = {
+        key: page.evaluate("([r, last]) => TwpChart.rangeStart(r, last, null)", list(key))
+        for key in cases
+    }
+
+    assert starts == cases
+
+
+def test_switching_period_while_a_range_loads_never_repeats_bars(
+    page: Page, live_server: LiveServer, history: list[date]
+) -> None:
+    held: list[Route] = []
+    released = {"on": False}
+
+    def hold(route: Route) -> None:
+        if released["on"] or "before=" not in route.request.url:
+            route.continue_()
+        else:
+            held.append(route)
+
+    page.route("**/api/stocks/2317/bars*", hold)
+    open_tech(page, live_server)
+    page.locator("#tech-range [data-range='all']").click()
+    for _ in range(100):
+        if held:
+            break
+        page.wait_for_timeout(20)
+    assert len(held) == 1
+
+    page.locator("#tech-period [data-period=week]").click()
+    expect(chart(page)).to_have_attribute("data-period", "week")
+    released["on"] = True
+    held.pop().continue_()
+    for _ in range(40):
+        if chart(page).get_attribute("data-first") == history[0].isoformat():
+            break
+        drag_right(page)
+
+    weeks = grouped(history, week, more=False)
+    expect(chart(page)).to_have_attribute("data-first", history[0].isoformat())
+    expect(chart(page)).to_have_attribute("data-bars", str(len(weeks)))
+    page.locator("#tech-period [data-period=day]").click()
+    expect(chart(page)).to_have_attribute("data-bars", str(TOTAL))
+
+
+def test_a_page_with_a_newer_factor_reloads_the_chart_from_the_latest_bars(
+    page: Page, live_server: LiveServer, history: list[date]
+) -> None:
+    fresh: list[str] = []
+    changed = {"done": False}
+
+    def newer(route: Route) -> None:
+        if "before=" not in route.request.url:
+            fresh.append(route.request.url)
+            route.continue_()
+            return
+        response = route.fetch()
+        body = response.json()
+        if not changed["done"]:
+            changed["done"] = True
+            body["meta"]["anchor_factor"] = 2.0
+        route.fulfill(response=response, json=body)
+
+    page.route("**/api/stocks/2317/bars*", newer)
+    open_tech(page, live_server)
+
+    for _ in range(60):
+        if changed["done"] and len(fresh) == 2:
+            break
+        drag_right(page)
+
+    assert len(fresh) == 2
+    expect(chart(page)).to_have_attribute("data-state", "ready")
+    bars = int(chart(page).get_attribute("data-bars") or 0)
+    assert bars in (PAGE, TOTAL)
+    expect(chart(page)).to_have_attribute("data-first", history[-bars].isoformat())

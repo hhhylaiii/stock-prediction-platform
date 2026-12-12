@@ -685,12 +685,12 @@
       '<span class="tags">' + tags.map(t => '<span>' + esc(t) + '</span>').join('') + '</span></div>' + quoteHtml(s.quote) + '</div>' +
       '<div class="aside"><div class="kpi" id="stock-rank"><div class="l"></div><div class="v">—</div></div>' +
       '<button type="button" class="ghost" id="watch-btn" aria-pressed="' + watching + '" style="height:36px">' + (watching ? '已追蹤' : '加入追蹤') + '</button></div></div>' +
-      '<div class="chart-tabs seg" role="tablist" aria-label="圖表" id="chart-tabs"><button type="button" role="tab" data-tab="forecast" aria-selected="true">預測圖</button><button type="button" role="tab" data-tab="tech" aria-selected="false">技術線圖</button></div>' +
-      '<div class="section" id="forecast-pane"><div class="sechead"><div class="control"><h2 id="chart-title"></h2>' +
+      '<div class="chart-tabs seg" role="tablist" aria-label="圖表" id="chart-tabs"><button type="button" role="tab" data-tab="forecast" aria-selected="true" aria-controls="forecast-pane">預測圖</button><button type="button" role="tab" data-tab="tech" aria-selected="false" aria-controls="tech-pane">技術線圖</button></div>' +
+      '<div class="section" id="forecast-pane" role="tabpanel"><div class="sechead"><div class="control"><h2 id="chart-title"></h2>' +
       '<div class="seg" role="group" aria-label="預測期間" id="stock-seg"><button type="button" data-sh="5">5 日</button><button type="button" data-sh="20">20 日</button></div><span class="faint small" id="stock-seg-hint"></span>' +
       '<div class="seg" role="group" aria-label="圖表類型" id="chart-seg"><button type="button" data-ct="candle" aria-pressed="' + (state.chart === 'candle') + '">K 線</button><button type="button" data-ct="line" aria-pressed="' + (state.chart === 'line') + '">收盤線</button></div></div>' +
       '<div class="legend" id="chart-legend"></div></div><div class="chart" id="price-chart"></div></div>' +
-      '<div class="section" id="tech-pane" hidden></div>' +
+      '<div class="section" id="tech-pane" role="tabpanel" hidden></div>' +
       '<div class="two"><section id="features"><h2>這次預測怎麼來的</h2><div class="body">' + loading + '</div></section>' +
       '<section id="forecasts"><h2>三類預測</h2><div class="body">' + loading + '</div></section></div>' +
       '<div class="section" id="history"><div class="sechead"><h2>過去對本股的 ' + HISTORY_HORIZON + ' 日預測，與實際結果</h2><span class="muted small"></span></div><div class="body">' + loading + '</div></div>';

@@ -58,7 +58,9 @@
     const back = { '1m': [0, 1], '3m': [0, 3], '6m': [0, 6], '1y': [1, 0], '5y': [5, 0] }[range];
     if (range === 'all') return firstIso;
     if (range === 'ytd') return lastIso.slice(0, 4) + '-01-01';
-    return isoOf(Date.UTC(y - back[0], m - 1 - back[1], d) - TAIPEI_MS + DAY_MS);
+    const [ty, tm] = [y - back[0], m - 1 - back[1]];
+    const days = new Date(Date.UTC(ty, tm + 1, 0)).getUTCDate();
+    return isoOf(Date.UTC(ty, tm, Math.min(d, days)) - TAIPEI_MS + DAY_MS);
   }
 
   const STYLES = {
@@ -74,7 +76,7 @@
       area: { lineColor: COLOR.model, lineSize: 1.5, backgroundColor: 'rgba(0,0,0,0)', point: { show: false } },
       priceMark: {
         high: { color: COLOR.ink2 }, low: { color: COLOR.ink2 },
-        last: { upColor: COLOR.up, downColor: COLOR.down, noChangeColor: COLOR.flat, compareRule: 'previous_close' }
+        last: { upColor: COLOR.ink4, downColor: COLOR.ink4, noChangeColor: COLOR.ink4 }
       },
       tooltip: { showRule: 'none' }
     },
@@ -175,21 +177,31 @@
     }
 
     function fetchOlder() {
+      if (data.next === null) return Promise.resolve(false);
       if (!data.pending) {
         const params = { limit: PAGE };
         if (data.next) params.before = data.next;
         data.pending = global.TwpApi.get('stocks/' + encodeURIComponent(code) + '/bars', params).then(result => {
           const meta = result.meta;
+          if (data.anchor !== null && (meta.anchor_factor !== data.anchor || meta.adjusted_to !== data.adjustedTo)) {
+            Object.assign(data, { rows: [], anchor: null, next: undefined });
+            return true;
+          }
           if (data.anchor === null) { data.anchor = meta.anchor_factor; data.first = meta.first_date; data.adjustedTo = meta.adjusted_to; }
           data.rows = result.data.slice().reverse().concat(data.rows);
           data.next = meta.next_before;
+          return false;
         }).finally(() => { data.pending = null; });
       }
       return data.pending;
     }
 
     async function loadUntil(iso) {
-      while (!disposed && more() && (!data.rows.length || data.rows[0].date > iso)) await fetchOlder();
+      const mine = generation;
+      while (!disposed && mine === generation && more() && (!data.rows.length || data.rows[0].date > iso)) {
+        if (await fetchOlder()) return true;
+      }
+      return false;
     }
 
     function failed(err) {
@@ -216,8 +228,9 @@
           basisNote();
         } else if (params.type === 'forward') {
           const oldest = chart.getDataList()[0];
-          await fetchOlder();
+          const moved = await fetchOlder();
           if (mine !== generation || disposed) return;
+          if (moved) { reset(); return; }
           const bars = built().filter(bar => !oldest || bar.timestamp < oldest.timestamp);
           params.callback(bars, { forward: more(), backward: false });
         } else {
@@ -266,13 +279,15 @@
       const start = rangeStart(range, data.rows[data.rows.length - 1].date, data.first);
       host.dataset.state = 'loading';
       show('載入中…', false);
+      let moved = false;
       try {
-        await loadUntil(start);
+        moved = await loadUntil(start);
       } catch (err) {
         if (!disposed) failed(err);
         return;
       }
       if (disposed || opts.range !== range) return;
+      if (moved) { opts.range = ''; reset(); return; }
       fitRange(range);
     }
 
