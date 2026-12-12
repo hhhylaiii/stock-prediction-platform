@@ -26,7 +26,7 @@
     const open = (row.open === null ? row.close : row.open) * scale;
     const high = Math.max(row.high === null ? -Infinity : row.high * scale, open, close);
     const low = Math.min(row.low === null ? Infinity : row.low * scale, open, close);
-    return { timestamp: tsOf(row.date), date: row.date, last: row.date, open: open, high: high, low: low, close: close, volume: row.volume / 1000, turnover: row.turnover };
+    return { timestamp: tsOf(row.date), date: row.date, last: row.date, open: open, high: high, low: low, close: close, volume: row.volume / 1000, turnover: row.turnover, factor: row.adj_factor };
   }
 
   function aggregate(bars, period) {
@@ -43,6 +43,7 @@
       top.last = bar.date;
       top.volume += bar.volume;
       top.turnover += bar.turnover;
+      top.factor = bar.factor;
     });
     return out;
   }
@@ -100,12 +101,13 @@
   const priceText = v => fmt(v, v >= 1000 ? 0 : 2);
   const colorOf = x => x > 0 ? COLOR.up : x < 0 ? COLOR.down : COLOR.flat;
 
-  function infoHtml(bar, prev, period) {
+  function infoHtml(bar, prev, period, basis) {
     if (!bar) return '';
     const day = period === 'day' || bar.last === bar.date ? bar.date : bar.date + '～' + bar.last;
     const cells = [['開', bar.open], ['高', bar.high], ['低', bar.low], ['收', bar.close]].map(([k, v]) => '<span>' + k + ' <b>' + priceText(v) + '</b></span>');
     if (prev) {
-      const change = bar.close - prev.close, ratio = change / prev.close * 100;
+      const reference = basis === 'raw' ? prev.close * prev.factor / bar.factor : prev.close;
+      const change = bar.close - reference, ratio = change / reference * 100;
       const sign = change > 0 ? '+' : change < 0 ? '−' : '';
       cells.push('<span style="color:' + colorOf(change) + '">' + sign + priceText(Math.abs(change)) + '（' + sign + fmt(Math.abs(ratio), 2) + '%）</span>');
     }
@@ -121,7 +123,7 @@
     const status = pane.querySelector('#tech-status');
     const info = pane.querySelector('#tech-info');
     const opts = { period: 'day', kind: 'candle', basis: 'raw', log: false, range: '' };
-    const data = { rows: [], first: null, anchor: null, adjustedTo: null, next: undefined, pending: null, error: null };
+    const data = { rows: [], first: null, anchor: null, adjustedTo: null, next: undefined, pending: null };
     let generation = 0;
     let disposed = false;
 
@@ -152,6 +154,9 @@
       host.dataset.basis = opts.basis;
       host.dataset.kind = opts.kind;
       host.dataset.log = String(opts.log);
+      host.dataset.candle = chart.getStyles().candle.type;
+      host.dataset.axis = (chart.getYAxes({ paneId: 'candle_pane' })[0] || {}).name || '';
+      host.dataset.firstClose = list.length ? String(Math.round(list[0].close * 1e4) / 1e4) : '';
       host.dataset.range = opts.range;
       host.dataset.first = list.length ? list[0].date : '';
       host.dataset.from = list.length ? at(range.from).date : '';
@@ -166,7 +171,7 @@
     function showInfo(index) {
       const list = chart.getDataList();
       const i = index === undefined ? list.length - 1 : index;
-      info.innerHTML = infoHtml(list[i], list[i - 1], opts.period);
+      info.innerHTML = infoHtml(list[i], list[i - 1], opts.period, opts.basis);
     }
 
     function fetchOlder() {
@@ -178,14 +183,13 @@
           if (data.anchor === null) { data.anchor = meta.anchor_factor; data.first = meta.first_date; data.adjustedTo = meta.adjusted_to; }
           data.rows = result.data.slice().reverse().concat(data.rows);
           data.next = meta.next_before;
-          data.error = null;
-        }, err => { data.error = err; throw err; }).finally(() => { data.pending = null; });
+        }).finally(() => { data.pending = null; });
       }
       return data.pending;
     }
 
     async function loadUntil(iso) {
-      while (more() && (!data.rows.length || data.rows[0].date > iso)) await fetchOlder();
+      while (!disposed && more() && (!data.rows.length || data.rows[0].date > iso)) await fetchOlder();
     }
 
     function failed(err) {
@@ -232,7 +236,9 @@
 
     function reset() {
       generation += 1;
-      chart.setPeriod({ type: opts.period, span: 1 });
+      const current = chart.getPeriod();
+      if (current && current.type === opts.period) chart.resetData();
+      else chart.setPeriod({ type: opts.period, span: 1 });
     }
 
     function applyKind() {
@@ -243,13 +249,11 @@
     function fitRange(range) {
       const start = rangeStart(range, data.rows[data.rows.length - 1].date, data.first);
       const width = (chart.getSize('candle_pane', 'main') || { width: host.clientWidth }).width - RIGHT_GAP;
-      const order = PERIODS.map(p => p[0]);
-      let space = 0;
-      for (let i = order.indexOf(opts.period); i < order.length; i += 1) {
-        const count = built().filter(bar => bar.last >= start).length;
-        space = width / Math.max(count, 1);
-        if (space >= MIN_SPACE || i === order.length - 1) break;
-        opts.period = order[i + 1];
+      let space = MIN_SPACE;
+      for (const [period] of PERIODS) {
+        opts.period = period;
+        space = width / Math.max(built().filter(bar => bar.last >= start).length, 1);
+        if (space >= MIN_SPACE) break;
       }
       reset();
       chart.setBarSpace(Math.min(MAX_SPACE, Math.max(MIN_SPACE, space)));
@@ -257,7 +261,7 @@
     }
 
     async function pickRange(range) {
-      if (!data.rows.length) return;
+      if (!data.rows.length) { opts.range = ''; reset(); return; }
       opts.range = range;
       const start = rangeStart(range, data.rows[data.rows.length - 1].date, data.first);
       host.dataset.state = 'loading';
@@ -306,5 +310,5 @@
     };
   }
 
-  global.TwpChart = { mount: mount, series: series, rangeStart: rangeStart };
+  global.TwpChart = { mount: mount, series: series, rangeStart: rangeStart, infoHtml: infoHtml };
 })(window);

@@ -182,15 +182,41 @@ def test_the_page_builds_adjusted_week_bars_from_raw_days(
     assert partial == ["2026-11-09"]
 
 
+def test_the_change_is_measured_from_the_close_carried_across_an_ex_date(
+    page: Page, live_server: LiveServer, seeded: Seed
+) -> None:
+    page.goto(f"{live_server.url}/#stock-2330")
+    rows = [
+        row("2026-11-02", (88, 90, 87, 89), 1000, 89000, 0.5),
+        row("2026-11-03", (49, 51, 48, 50), 1000, 50000, 1.0),
+    ]
+    script = (
+        "([rows, basis]) => { const b = TwpChart.series(rows, "
+        "{basis: basis, anchor: 1, period: 'day', more: false}); "
+        "return TwpChart.infoHtml(b[1], b[0], 'day', basis); }"
+    )
+
+    raw = page.evaluate(script, [rows, "raw"])
+    adjusted = page.evaluate(script, [rows, "adjusted"])
+
+    assert "+5.50（+12.36%）" in raw
+    assert "+5.50（+12.36%）" in adjusted
+
+
 def test_the_adjusted_basis_names_its_anchor_day(
     page: Page, live_server: LiveServer, history: list[date]
 ) -> None:
     open_tech(page, live_server)
     expect(page.locator("#tech-basis-note")).to_contain_text("原始成交價")
+    first = TOTAL - PAGE
+    raw_close = 50 + first % 40
+    assert first < SPLIT
+    expect(chart(page)).to_have_attribute("data-first-close", str(raw_close))
 
     page.locator("#tech-basis [data-basis=adjusted]").click()
 
     expect(chart(page)).to_have_attribute("data-basis", "adjusted")
+    expect(chart(page)).to_have_attribute("data-first-close", str(raw_close // 2))
     expect(chart(page)).to_have_attribute("data-bars", str(PAGE))
     anchor = f"以 {history[-1].isoformat()} 的還原因子"
     expect(page.locator("#tech-basis-note")).to_contain_text(anchor)
@@ -214,6 +240,12 @@ def test_range_buttons_frame_the_latest_bars_and_all_loads_everything(
     shown = chart(page).get_attribute("data-from")
     assert shown in {day.isoformat() for day in history[index - 2 : index + 3]}
 
+    page.locator("#tech-period [data-period=month]").click()
+    page.locator("#tech-range [data-range='3m']").click()
+
+    expect(chart(page)).to_have_attribute("data-period", "day")
+    expect(chart(page)).to_have_attribute("data-to", last)
+
     page.locator("#tech-range [data-range='all']").click()
 
     expect(chart(page)).to_have_attribute("data-range", "all")
@@ -234,16 +266,27 @@ def test_chart_types_and_the_log_scale_switch(
 ) -> None:
     open_tech(page, live_server)
 
-    for kind in ("hollow", "ohlc", "line", "area", "candle"):
+    drawn = {
+        "hollow": "candle_up_stroke",
+        "ohlc": "ohlc",
+        "line": "area",
+        "area": "area",
+        "candle": "candle_solid",
+    }
+    for kind, candle in drawn.items():
         page.locator(f"#tech-kind [data-kind={kind}]").click()
         expect(chart(page)).to_have_attribute("data-kind", kind)
+        expect(chart(page)).to_have_attribute("data-candle", candle)
         expect(page.locator(f"#tech-kind [data-kind={kind}]")).to_have_attribute(
             "aria-pressed", "true"
         )
     page.locator("#tech-log").click()
 
     expect(chart(page)).to_have_attribute("data-log", "true")
+    expect(chart(page)).to_have_attribute("data-axis", "logarithm")
     expect(chart(page)).to_have_attribute("data-bars", str(PAGE))
+    page.locator("#tech-log").click()
+    expect(chart(page)).to_have_attribute("data-axis", "normal")
 
 
 def test_a_failed_load_shows_an_error_and_leaves_the_forecast_chart_alone(
@@ -277,7 +320,7 @@ def test_a_retry_after_a_failed_load_draws_the_bars(
     expect(chart(page)).to_have_attribute("data-state", "error")
 
     failing["on"] = False
-    page.locator("#tech-period [data-period=day]").click()
+    page.locator("#tech-range [data-range='1y']").click()
 
     expect(chart(page)).to_have_attribute("data-state", "ready")
     expect(chart(page)).to_have_attribute("data-bars", str(PAGE))
