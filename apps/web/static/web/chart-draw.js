@@ -33,6 +33,7 @@
   const TOGGLES = ['magnet', 'lock', 'hide'];
 
   const toolOf = key => TOOLS.find(t => t.key === key);
+  const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
   const finite = v => typeof v === 'number' && isFinite(v);
   const newId = () => 'd' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 
@@ -46,29 +47,31 @@
     if (points.includes(null)) return null;
     const item = { id: raw.id, tool: tool.key, basis: raw.basis, lib: typeof raw.lib === 'string' ? raw.lib.slice(0, 20) : '', points: points };
     if (tool.text) item.text = typeof raw.text === 'string' && raw.text.trim() ? raw.text.trim().slice(0, MAX_TEXT) : DEFAULT_NOTE;
+    if (raw.basis === 'adjusted') item.adjustedTo = typeof raw.adjustedTo === 'string' && ISO_DATE.test(raw.adjustedTo) ? raw.adjustedTo : '';
     return item;
   }
 
   function cleanItems(list) {
     const seen = new Set();
-    const items = [];
+    const valid = [];
     list.forEach(raw => {
       const item = cleanItem(raw);
-      if (!item || seen.has(item.id) || items.length >= MAX_ITEMS) return;
+      if (!item || seen.has(item.id)) return;
       seen.add(item.id);
-      items.push(item);
+      valid.push(item);
     });
-    return { items: items, dropped: list.length - items.length };
+    const items = valid.slice(-MAX_ITEMS);
+    return { items: items, dropped: list.length - valid.length, over: valid.length - items.length };
   }
 
   function parseStore(text) {
-    const empty = { items: [], locked: false, hidden: false, dropped: 0, broken: false };
+    const empty = { items: [], locked: false, hidden: false, dropped: 0, over: 0, broken: false };
     if (text === null || text === undefined) return empty;
     let raw;
     try { raw = JSON.parse(text); } catch (e) { return Object.assign(empty, { broken: true }); }
     if (!raw || raw.v !== VERSION || !Array.isArray(raw.items)) return Object.assign(empty, { broken: true });
     const clean = cleanItems(raw.items);
-    return { items: clean.items, locked: raw.locked === true, hidden: raw.hidden === true, dropped: clean.dropped, broken: false };
+    return { items: clean.items, locked: raw.locked === true, hidden: raw.hidden === true, dropped: clean.dropped, over: clean.over, broken: false };
   }
 
   const storeText = s => JSON.stringify({ v: VERSION, locked: s.locked, hidden: s.hidden, items: s.items });
@@ -139,7 +142,10 @@
     const state = { items: loaded.items, locked: loaded.locked, hidden: loaded.hidden, magnet: false, tool: '', selected: '' };
     const past = [];
     const future = [];
-    let message = loaded.broken ? '這檔的畫線資料損壞，讀不出來，已從空白開始。' : loaded.dropped ? '有 ' + loaded.dropped + ' 條畫線資料損壞，已略過。' : '';
+    let message = loaded.broken ? '這檔的畫線資料損壞，讀不出來，已從空白開始。' : [
+      loaded.dropped ? '有 ' + loaded.dropped + ' 條畫線資料損壞，已略過。' : '',
+      loaded.over ? '超過 ' + MAX_ITEMS + ' 條上限，最舊的 ' + loaded.over + ' 條沒有載入。' : ''
+    ].join('');
     let cancel = null;
 
     const shown = () => state.items.filter(item => item.basis === o.basis());
@@ -156,7 +162,13 @@
       q('[data-draw-act="export"]').disabled = !state.items.length;
       const others = state.items.length - shown().length;
       const other = o.basis() === 'raw' ? 'adjusted' : 'raw';
-      const text = [message, others ? '另有 ' + others + ' 條畫線畫在「' + BASES[other] + '」，切回該基準才會顯示。' : ''].filter(Boolean).join(' ');
+      const current = o.adjustedTo();
+      const stale = current ? shown().filter(item => item.basis === 'adjusted' && item.adjustedTo !== current).length : 0;
+      const text = [
+        message,
+        others ? '另有 ' + others + ' 條畫線畫在「' + BASES[other] + '」，切回該基準才會顯示。' : '',
+        stale ? stale + ' 條還原權息畫線畫在 ' + current + ' 之前的還原基準下，之後又有除權息，位置可能偏移。' : ''
+      ].filter(Boolean).join(' ');
       const note = q('#tech-draw-note');
       note.textContent = text;
       note.hidden = !text;
@@ -219,13 +231,19 @@
       paint();
     }
 
-    function drawn(points) {
+    function drawn(points, onPrice) {
       const tool = toolOf(state.tool);
       cancel = null;
       state.tool = '';
-      const item = tool && cleanItem({ id: newId(), tool: tool.key, basis: o.basis(), lib: o.lib, points: thin(points), text: tool.text ? q('#tech-draw-text').value : undefined });
-      if (item) commit(state.items.concat([item]));
-      else { message = '這條畫線沒有畫完整，沒有存起來。'; paint(); }
+      const item = tool && cleanItem({
+        id: newId(), tool: tool.key, basis: o.basis(), adjustedTo: o.adjustedTo(), lib: o.lib, points: thin(points),
+        text: tool.text ? q('#tech-draw-text').value : undefined
+      });
+      if (!onPrice) message = '畫線只能畫在價格圖上，畫在副圖的這條沒有存起來。';
+      else if (state.items.length >= MAX_ITEMS) message = '這檔已有 ' + MAX_ITEMS + ' 條畫線，請先刪掉一些再畫。';
+      else if (item) { commit(state.items.concat([item])); return; }
+      else message = '這條畫線沒有畫完整，沒有存起來。';
+      paint();
     }
 
     function moved(id, points) {
@@ -309,6 +327,7 @@
 
     return {
       render: render,
+      paint: paint,
       destroy: () => global.removeEventListener('storage', onStorage),
       drawn: drawn,
       moved: moved,

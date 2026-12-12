@@ -170,10 +170,11 @@
   function registerDraw(lib) {
     if (drawRegistered) return;
     drawRegistered = true;
-    lib.registerOverlay({ name: 'twpRect', totalStep: 3, createPointFigures: ({ coordinates }) => DRAW.rectFigures(coordinates) });
+    lib.registerOverlay({ name: 'twpRect', totalStep: 3, needDefaultPointFigure: true, createPointFigures: ({ coordinates }) => DRAW.rectFigures(coordinates) });
     lib.registerOverlay({
       name: 'twpMeasure',
       totalStep: 3,
+      needDefaultPointFigure: true,
       createPointFigures: ({ chart, overlay, coordinates }) => DRAW.measureFigures(coordinates, overlay.points, chart.getBarSpace().bar)
     });
   }
@@ -303,6 +304,7 @@
       code: code,
       lib: lib.version(),
       basis: () => opts.basis,
+      adjustedTo: () => data.adjustedTo || '',
       read: readStore,
       write: (key, text) => global.localStorage.setItem(key, text),
       publish: () => publish(),
@@ -312,6 +314,7 @@
           id: item.id, groupId: DRAW_GROUP, name: DRAW.toolOf(item.tool).overlay, lock: s.locked || opts.period !== 'day', visible: !s.hidden, mode: modeOf(s), extendData: item.text,
           points: item.points.map(p => ({ timestamp: p.t, value: p.v })),
           onPressedMoveEnd: e => draw.moved(item.id, pointsOf(e.overlay)),
+          onRightClick: e => e.preventDefault(),
           onSelected: () => draw.select(item.id),
           onDeselected: () => draw.select('')
         }));
@@ -319,7 +322,12 @@
       start: (tool, s, text) => {
         const id = chart.createOverlay({
           name: tool.overlay, groupId: DRAW_GROUP + '-new', mode: modeOf(s), extendData: text,
-          onDrawEnd: e => { const points = pointsOf(e.overlay); Promise.resolve().then(() => { chart.removeOverlay({ id: id }); draw.drawn(points); }); }
+          onRightClick: e => e.preventDefault(),
+          onDrawEnd: e => {
+            const points = pointsOf(e.overlay);
+            const onPrice = e.overlay.paneId === 'candle_pane';
+            Promise.resolve().then(() => { chart.removeOverlay({ id: id }); draw.drawn(points, onPrice); });
+          }
         });
         return () => chart.removeOverlay({ id: id });
       }
@@ -588,6 +596,7 @@
           host.dataset.state = 'ready';
           show(bars.length ? '' : '這檔股票沒有成交資料。', false);
           basisNote();
+          draw.paint();
           drawEvents();
           ensureChips();
         } else if (params.type === 'forward') {
