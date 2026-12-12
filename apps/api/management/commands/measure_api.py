@@ -21,6 +21,7 @@ from apps.research.models import OUTPUT_HORIZONS
 ENDPOINTS = (
     "/api/stocks/{stock}",
     "/api/stocks/{stock}/prices",
+    "/api/stocks/{stock}/bars?limit=1000",
     "/api/stocks/{stock}/predictions",
     "/api/stocks/{stock}/features",
     "/api/stocks/{stock}/history",
