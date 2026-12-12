@@ -5,30 +5,13 @@ import pytest
 from playwright.sync_api import FloatRect, Locator, Page, Route, expect
 from pytest_django.live_server_helper import LiveServer
 
-from tests.api.conftest import add_bars, add_stock
+from tests.e2e.conftest import HISTORY_SPLIT as SPLIT
+from tests.e2e.conftest import HISTORY_TOTAL as TOTAL
 from tests.e2e.conftest import Seed
 
 pytestmark = pytest.mark.e2e
 
-TOTAL = 1250
 PAGE = 1000
-SPLIT = 600
-
-
-@pytest.fixture
-def history(seeded: Seed) -> list[date]:
-    """1,250 weekday bars of a second stock, halved by a factor before bar 600."""
-    days: list[date] = []
-    day = seeded.last_session
-    while len(days) < TOTAL:
-        if day.weekday() < 5:
-            days.append(day)
-        day -= timedelta(days=1)
-    days.reverse()
-    add_stock(stock_id="2317", name="鴻海", industry="其他電子業")
-    closes = [50.0 + n % 40 for n in range(TOTAL)]
-    add_bars("2317", days, closes, factors=[0.5 if n < SPLIT else 1.0 for n in range(TOTAL)])
-    return days
 
 
 def chart(page: Page) -> Locator:
