@@ -6,6 +6,7 @@ from apps.api.ops import CorrectionsView, DataQualityView, EtlRunListView, NotFo
 from apps.api.predictions import PredictionListView
 from apps.api.status import StatusView
 from apps.api.stock_bars import StockBarsView
+from apps.api.stock_chips import StockChipsView, StockEventsView, StockHoldersView
 from apps.api.stock_features import StockFeaturesView
 from apps.api.stock_history import StockHistoryView
 from apps.api.stock_predictions import StockPredictionsView
@@ -20,6 +21,9 @@ urlpatterns = [
     re_path(STOCK + r"$", StockDetailView.as_view(), name="stock-detail"),
     re_path(STOCK + r"/prices$", StockPricesView.as_view(), name="stock-prices"),
     re_path(STOCK + r"/bars$", StockBarsView.as_view(), name="stock-bars"),
+    re_path(STOCK + r"/chips$", StockChipsView.as_view(), name="stock-chips"),
+    re_path(STOCK + r"/holders$", StockHoldersView.as_view(), name="stock-holders"),
+    re_path(STOCK + r"/events$", StockEventsView.as_view(), name="stock-events"),
     re_path(STOCK + r"/predictions$", StockPredictionsView.as_view(), name="stock-predictions"),
     re_path(STOCK + r"/features$", StockFeaturesView.as_view(), name="stock-features"),
     re_path(STOCK + r"/history$", StockHistoryView.as_view(), name="stock-history"),
