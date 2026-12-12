@@ -452,3 +452,34 @@ def test_a_page_with_a_newer_factor_reloads_the_chart_from_the_latest_bars(
     bars = int(chart(page).get_attribute("data-bars") or 0)
     assert bars in (PAGE, TOTAL)
     expect(chart(page)).to_have_attribute("data-first", history[-bars].isoformat())
+
+
+def test_a_load_under_a_still_pointer_keeps_the_hovered_bar(
+    page: Page, live_server: LiveServer, history: list[date]
+) -> None:
+    held: list[Route] = []
+    released = {"on": False}
+
+    def hold(route: Route) -> None:
+        if released["on"] or "before=" not in route.request.url:
+            route.continue_()
+        else:
+            held.append(route)
+
+    page.route("**/api/stocks/2317/bars*", hold)
+    open_tech(page, live_server)
+    for _ in range(60):
+        if held:
+            break
+        drag_right(page)
+    assert len(held) == 1
+    day = page.locator("#tech-info .tech-day")
+    before = day.inner_text()
+    assert before in {d.isoformat() for d in history}
+
+    released["on"] = True
+    held.pop().continue_()
+
+    expect(chart(page)).to_have_attribute("data-bars", str(TOTAL))
+    page.wait_for_timeout(100)
+    expect(day).to_have_text(before)

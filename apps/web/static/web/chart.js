@@ -17,6 +17,7 @@
   const LINE_COLORS = ['#D6B25E', '#B48EAD', '#C9C7C0', '#8FBF9F', '#E3A2C2'];
   const PALETTES = { EMA: ['#E3A2C2', '#6FC2C9'], BOLL: ['#9A9890', '#E3C77F', '#9A9890'] };
   const SUB_HEIGHT = 72;
+  const SEPARATOR = 1;
   const lineStyle = color => ({ style: 'solid', smooth: false, size: 1, dashedValue: [2, 2], color: color });
 
   const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -93,7 +94,7 @@
     },
     xAxis: { axisLine: { color: COLOR.line }, tickLine: { color: COLOR.line }, tickText: { color: COLOR.ink2 } },
     yAxis: { axisLine: { color: COLOR.line }, tickLine: { color: COLOR.line }, tickText: { color: COLOR.ink2 } },
-    separator: { color: COLOR.line },
+    separator: { size: SEPARATOR, color: COLOR.line },
     crosshair: {
       horizontal: { line: { color: COLOR.ink4 }, text: { backgroundColor: '#33332F', borderColor: '#33332F', color: COLOR.ink } },
       vertical: { line: { color: COLOR.ink4 }, text: { backgroundColor: '#33332F', borderColor: '#33332F', color: COLOR.ink } }
@@ -263,7 +264,7 @@
 
     function refresh() {
       showInfo(hover);
-      setTimeout(() => { if (!disposed) showInfo(hover); }, 0);
+      setTimeout(() => { if (!disposed) { showInfo(hover); publish(); } }, 0);
     }
 
     function applyIndicator(d) {
@@ -281,7 +282,7 @@
 
     function fitPanes() {
       const subs = INDICATORS.filter(d => !d.main && ind.on[d.name]).length;
-      host.style.setProperty('--subpanes', String(subs));
+      host.style.setProperty('--panes-extra', subs * (SUB_HEIGHT + SEPARATOR) + 'px');
       chart.resize();
     }
 
@@ -455,7 +456,7 @@
     });
     chart.subscribeAction('onVisibleRangeChange', publish);
     host.addEventListener('mouseleave', () => { hover = undefined; showInfo(); });
-    const watcher = typeof ResizeObserver === 'function' ? new ResizeObserver(() => chart.resize()) : null;
+    const watcher = typeof ResizeObserver === 'function' ? new ResizeObserver(() => { chart.resize(); refresh(); }) : null;
     if (watcher) watcher.observe(host);
 
     INDICATORS.forEach(applyIndicator);

@@ -100,9 +100,15 @@ def shown(page: Page, key: str) -> Locator:
 
 
 def assert_close(page: Page, key: str, expected: float, tolerance: float = TOLERANCE) -> None:
-    expect(shown(page, key)).not_to_have_text("—")
-    value = float(shown(page, key).inner_text().replace(",", ""))
-    assert abs(value - expected) <= tolerance, (key, value, expected)
+    """Polls the legend, since indicators are recalculated after the change that asked for them."""
+    value = None
+    for _ in range(50):
+        text = shown(page, key).inner_text() if shown(page, key).count() else "—"
+        value = None if text == "—" else float(text.replace(",", ""))
+        if value is not None and abs(value - expected) <= tolerance:
+            return
+        page.wait_for_timeout(40)
+    raise AssertionError((key, value, expected))
 
 
 def settings(page: Page) -> None:
@@ -258,9 +264,8 @@ def test_every_lower_pane_on_a_phone_leaves_the_price_pane_its_height(
     expect(chart(page)).to_have_attribute(
         "data-indicators", "KDJ:9/3/3,MA:5/10/20/60,MACD:12/26/9,RSI:6/12,VOL:5/20"
     )
-    page.wait_for_timeout(100)
-    assert int(chart(page).get_attribute("data-main-height") or 0) >= alone - 2
     assert alone >= 250
+    expect(chart(page)).to_have_attribute("data-main-height", str(alone))
 
 
 def test_a_damaged_setting_falls_back_to_the_defaults(
