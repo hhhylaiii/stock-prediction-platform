@@ -279,6 +279,8 @@
     registerDraw(lib);
     registerForecast(lib);
     let fanKey = '';
+    let fanH = 0;
+    const gap = () => RIGHT_GAP + (fanH ? (fanH + 1) * chart.getBarSpace().bar : 0);
     let comparing = null;
     let compareFrom = -1;
     const axisName = () => (comparing ? 'percentage' : opts.log ? 'logarithm' : 'normal');
@@ -299,7 +301,7 @@
     let compareFrame = 0;
     chart.subscribeAction('onVisibleRangeChange', () => {
       if (!comparing || compareFrame || chart.getVisibleRange().from === compareFrom) return;
-      compareFrame = global.requestAnimationFrame(() => { compareFrame = 0; if (!disposed) { applyCompare(); refresh(); } });
+      compareFrame = global.requestAnimationFrame(() => { compareFrame = 0; if (!disposed) { applyCompare(); fc.paint(); refresh(); } });
     });
     const fc = FC.controller({
       pane: pane,
@@ -310,6 +312,10 @@
       basis: () => opts.basis,
       span: () => (data.rows.length ? [data.rows[0].date, data.rows[data.rows.length - 1].date] : null),
       publish: () => publish(),
+      firstShown: () => {
+        const list = chart.getDataList();
+        return list.length ? list[Math.max(0, chart.getVisibleRange().from)].date : null;
+      },
       snapshot: () => chart.getConvertPictureUrl(true, 'png', '#1B1B1A'),
       fan: fan => {
         chart.removeOverlay({ groupId: FAN_GROUP });
@@ -322,9 +328,10 @@
         if (chart.getIndicators({ id: 'fc-range' }).length) chart.overrideIndicator(create);
         else chart.createIndicator(create, true);
         const key = on ? fan.h + '|' + fan.day : '';
+        fanH = on ? fan.h : 0;
         if (key !== fanKey) {
           fanKey = key;
-          chart.setOffsetRightDistance(on ? RIGHT_GAP + (fan.h + 1) * chart.getBarSpace().bar : RIGHT_GAP);
+          chart.setOffsetRightDistance(gap());
         }
         if (!on) return false;
         chart.createOverlay({ name: 'twpFan', groupId: FAN_GROUP, lock: true, points: [{ timestamp: anchor.timestamp, value: base.close }], extendData: fan });
@@ -412,6 +419,7 @@
       Object.assign(host.dataset, draw.dataset(), fc.dataset());
       const fanMarks = chart.getOverlays({ groupId: FAN_GROUP });
       host.dataset.fanMarks = String(fanMarks.length);
+      host.dataset.fanRoom = fanMarks.length ? String(chart.getOffsetRightDistance() + 0.5 >= (fanH + 1) * chart.getBarSpace().bar) : '';
       host.dataset.fanStart = fanMarks.length ? String(fanMarks[0].points[0].value) : '';
       host.dataset.fanDay = fanMarks.length ? fanMarks[0].extendData.day : '';
       host.dataset.pastMarks = String(chart.getOverlays({ groupId: PAST_GROUP }).length);
@@ -434,6 +442,7 @@
       pane.querySelectorAll('button[data-basis]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.basis === opts.basis)));
       pane.querySelectorAll('button[data-range]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.range === opts.range)));
       pane.querySelector('#tech-log').setAttribute('aria-pressed', String(opts.log));
+      pane.querySelector('#tech-log').disabled = Boolean(comparing);
     }
 
     function legendHtml(i) {
@@ -718,11 +727,13 @@
       let space = MIN_SPACE;
       for (const [period] of PERIODS) {
         opts.period = period;
-        space = width / Math.max(built().filter(bar => bar.last >= start).length, 1);
+        const room = period === 'day' && fanH ? fanH + 1 : 0;
+        space = width / Math.max(built().filter(bar => bar.last >= start).length + room, 1);
         if (space >= MIN_SPACE) break;
       }
       reset();
       chart.setBarSpace(Math.min(MAX_SPACE, Math.max(MIN_SPACE, space)));
+      chart.setOffsetRightDistance(opts.period === 'day' ? gap() : RIGHT_GAP);
       chart.scrollToRealTime();
     }
 
@@ -752,7 +763,7 @@
       else if (b.dataset.kind) { opts.kind = b.dataset.kind; applyKind(); publish(); }
       else if (b.dataset.range) pickRange(b.dataset.range);
       else if (b.id === 'tech-log') { opts.log = !opts.log; applyAxis(); publish(); }
-      else if (b.id === 'tech-latest') chart.scrollToRealTime(200);
+      else if (b.id === 'tech-latest') { chart.setOffsetRightDistance(gap()); chart.scrollToRealTime(200); }
       else if (b.id === 'tech-ind-reset') {
         ind = defaultInd();
         saveInd();

@@ -85,7 +85,9 @@
     '<p class="note" id="tech-fc-note" role="status" hidden></p>';
 
   function controller(o) {
-    const state = { entries: [], horizon: null, fan: true, past: false, rows: new Map(), compare: null, message: '', shown: false };
+    const state = { entries: [], horizon: null, fan: true, past: false, rows: new Map(), compare: null, shown: false };
+    const messages = { predictions: '', past: '', compare: '', full: '' };
+    const failure = (what, err) => what + '載入失敗：' + (err && err.message ? err.message : '發生錯誤。');
     const q = selector => o.pane.querySelector(selector);
     let generation = 0;
 
@@ -99,8 +101,12 @@
       q('[data-fc-act="full"]').setAttribute('aria-pressed', String(global.document.fullscreenElement === o.pane));
       q('[data-fc-act="full"]').textContent = global.document.fullscreenElement === o.pane ? '離開全螢幕' : '全螢幕';
       const wanted = state.fan && state.horizon !== null;
+      const c = state.compare;
+      const firstShown = c ? o.firstShown() : null;
       const notes = [
-        state.message,
+        messages.predictions, messages.past, messages.compare, messages.full,
+        c && c.kind !== 'stock' && o.basis() === 'adjusted' ? '指數不含股利，還原權息下本股含息，長期會多出約一個殖利率的差距。' : '',
+        c && c.rows.length && firstShown && c.rows[0].date > firstShown ? c.name + ' 的資料從 ' + c.rows[0].date + ' 才有，比較線從那天的本股價位起算。' : '',
         wanted && !(o.period() === 'day' && o.basis() === 'adjusted') ? '預測扇形只在日 K、還原權息下顯示（預測是還原後的報酬）。' : '',
         wanted && o.period() === 'day' && o.basis() === 'adjusted' && !state.shown ? '最新的預測對不上圖上的 K 棒，這次不畫扇形。' : '',
         state.loaded && !ready.size ? '這檔目前沒有預測。' : ''
@@ -132,10 +138,11 @@
       try {
         await loadPast(h);
       } catch (err) {
-        state.message = '過去預測載入失敗：' + (err && err.message ? err.message : '發生錯誤。');
+        messages.past = failure('過去預測', err);
         paint();
         return;
       }
+      messages.past = '';
       if (h === state.horizon && state.past) o.past(state.rows.get(h), h);
       paint();
     }
@@ -146,7 +153,7 @@
       paint();
     }
 
-    async function seriesOf(kind, code, from, to) {
+    async function seriesOf(kind, code, from, to, oldest) {
       if (kind !== 'stock') {
         const out = [];
         for (const [start, end] of o.chunks(from, to)) {
@@ -156,7 +163,7 @@
         return out;
       }
       const rows = [];
-      let before = null;
+      let before = oldest || null;
       for (;;) {
         const params = { limit: BARS_PAGE };
         if (before) params.before = before;
@@ -181,7 +188,7 @@
       input.hidden = kind !== 'stock';
       const code = input.value.trim().toUpperCase();
       const mine = ++generation;
-      state.message = '';
+      messages.compare = '';
       if (!kind || (kind === 'stock' && !code)) {
         state.compare = null;
         o.compare(null);
@@ -189,7 +196,7 @@
         return;
       }
       if (kind === 'stock' && (!STOCK_CODE.test(code) || code === o.code.toUpperCase())) {
-        state.message = '請輸入另一檔股票的代號。';
+        messages.compare = '請輸入另一檔股票的代號。';
         paint();
         return;
       }
@@ -205,7 +212,24 @@
         if (mine !== generation) return;
         state.compare = null;
         o.compare(null);
-        state.message = '比較資料載入失敗：' + (err && err.status === 404 ? '找不到 ' + (code || kind) + '。' : err && err.message ? err.message : '發生錯誤。');
+        messages.compare = err && err.status === 404 ? '比較資料載入失敗：找不到 ' + (code || kind) + '。' : failure('比較資料', err);
+      }
+      paint();
+    }
+
+    async function extendCompare(span) {
+      const c = state.compare;
+      const mine = generation;
+      const oldest = c.rows.length ? c.rows[0].date : c.from;
+      try {
+        const rows = c.kind === 'stock' ? await seriesOf('stock', c.code, span[0], null, oldest) : await seriesOf(c.kind, '', span[0], oldest);
+        if (mine !== generation || state.compare !== c) return;
+        c.rows = rows.filter(row => row.date < oldest).concat(c.rows);
+        c.from = span[0];
+        messages.compare = '';
+        o.compare({ name: c.name, series: compareSeries() });
+      } catch (err) {
+        if (mine === generation) messages.compare = failure('比較資料', err);
       }
       paint();
     }
@@ -213,14 +237,14 @@
     function snapshot() {
       const link = global.document.createElement('a');
       link.href = o.snapshot();
-      link.download = 'twp-' + o.code + '-' + new Date().toISOString().slice(0, 10) + '.png';
+      link.download = 'twp-' + o.code + '-' + global.TwpChartData.isoOf(Date.now()) + '.png';
       link.click();
     }
 
     function fullscreen() {
       const doc = global.document;
-      const done = () => paint();
-      const fail = () => { state.message = '這個瀏覽器不能切換全螢幕。'; paint(); };
+      const done = () => { messages.full = ''; paint(); };
+      const fail = () => { messages.full = '這個瀏覽器不能切換全螢幕。'; paint(); };
       const run = doc.fullscreenElement === o.pane ? doc.exitFullscreen && doc.exitFullscreen() : o.pane.requestFullscreen && o.pane.requestFullscreen();
       if (run && typeof run.then === 'function') run.then(done, fail);
       else if (!run) fail();
@@ -248,7 +272,7 @@
           const result = await o.api.get('stocks/' + encodeURIComponent(o.code) + '/predictions');
           state.entries = (result.data.horizons || []).map(item => Object.assign({}, item, { horizon: Number(item.horizon) }));
         } catch (err) {
-          state.message = '預測載入失敗：' + (err && err.message ? err.message : '發生錯誤。');
+          messages.predictions = failure('預測', err);
         }
         state.loaded = true;
         const ready = state.entries.filter(item => fanOf(item)).map(item => item.horizon);
@@ -256,11 +280,12 @@
         render();
       },
       render: render,
+      paint: paint,
       bars: () => {
         drawFan();
         drawPast();
         const span = o.span();
-        if (state.compare && span && span[0] < state.compare.from) pickCompare();
+        if (state.compare && span && span[0] < state.compare.from) extendCompare(span);
         else if (state.compare) o.compare({ name: state.compare.name, series: compareSeries() });
         paint();
       },
@@ -269,7 +294,8 @@
       dataset: () => ({
         fcHorizon: state.horizon === null ? '' : String(state.horizon),
         fcFan: String(state.shown),
-        compare: state.compare ? state.compare.name : ''
+        compare: state.compare ? state.compare.name : '',
+        compareFrom: state.compare ? state.compare.from : ''
       })
     };
   }

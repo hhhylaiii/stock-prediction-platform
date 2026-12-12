@@ -171,6 +171,7 @@ a.trow:hover{background:var(--hover);color:var(--ink)}
 .tech-fc-bar .ghost{height:28px;padding:0 10px;font-size:12px}
 .tech-past{color:#7FA6D6}
 #tech-pane:fullscreen{background:var(--bg);padding:16px;overflow:auto}
+#tech-pane:fullscreen .tech-chart{height:calc(max(520px, 100vh - 360px) + var(--panes-extra,0px))}
 @media (max-width:640px){.tech-chart{height:calc(380px + var(--panes-extra,0px))}.tech-bar .seg button{padding:0 9px}
 .tech-stage{flex-direction:column;align-items:stretch}.tech-stage .tech-chart{flex:none;width:100%}.tech-draw-menu{display:inline-block}
 .tech-draw-tools{flex-direction:row;flex-wrap:wrap;width:auto}.tech-draw-tools:not(.open){display:none}}
