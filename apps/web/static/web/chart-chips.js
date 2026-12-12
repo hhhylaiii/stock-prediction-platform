@@ -32,7 +32,7 @@
   ];
 
   const EVENTS = [
-    { key: 'ex_dividend', label: '除權息', tag: '息', on: true },
+    { key: 'ex_dividend', label: '除權息／減資', tag: '息', on: true },
     { key: 'revenue', label: '月營收公告', tag: '營', on: false },
     { key: 'statement', label: '財報公告', tag: '財', on: false },
     { key: 'marks', label: '注意／處置', tag: '注', on: false, kinds: ['attention', 'disposition'] }
