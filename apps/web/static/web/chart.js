@@ -309,7 +309,7 @@
       render: (items, s) => {
         chart.removeOverlay({ groupId: DRAW_GROUP });
         items.forEach(item => chart.createOverlay({
-          id: item.id, groupId: DRAW_GROUP, name: DRAW.toolOf(item.tool).overlay, lock: s.locked, visible: !s.hidden, mode: modeOf(s), extendData: item.text,
+          id: item.id, groupId: DRAW_GROUP, name: DRAW.toolOf(item.tool).overlay, lock: s.locked || opts.period !== 'day', visible: !s.hidden, mode: modeOf(s), extendData: item.text,
           points: item.points.map(p => ({ timestamp: p.t, value: p.v })),
           onPressedMoveEnd: e => draw.moved(item.id, pointsOf(e.overlay)),
           onSelected: () => draw.select(item.id),
@@ -353,7 +353,10 @@
       host.dataset.eventDates = marks.map(mark => isoOf(mark.points[0].timestamp)).join(',');
       host.dataset.chipsFrom = store.from || '';
       Object.assign(host.dataset, draw.dataset());
-      host.dataset.drawingsShown = String(chart.getOverlays({ groupId: DRAW_GROUP }).filter(o => o.visible).length);
+      const drawn = chart.getOverlays({ groupId: DRAW_GROUP });
+      host.dataset.drawingsShown = String(drawn.filter(o => o.visible).length);
+      host.dataset.drawingsLocked = String(drawn.filter(o => o.lock).length);
+      host.dataset.drawingsMagnet = String(drawn.filter(o => o.mode !== 'normal').length);
       const main = chart.getSize('candle_pane', 'main');
       host.dataset.mainHeight = main ? String(Math.round(main.height)) : '';
       pane.querySelectorAll('button[data-period]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.period === opts.period)));
@@ -617,6 +620,7 @@
       const current = chart.getPeriod();
       if (current && current.type === opts.period) chart.resetData();
       else chart.setPeriod({ type: opts.period, span: 1 });
+      draw.render();
     }
 
     function applyKind() {
@@ -660,7 +664,7 @@
       const b = e.target.closest('button');
       if (!b || !pane.contains(b)) return;
       if (b.dataset.period) { opts.period = b.dataset.period; opts.range = ''; reset(); }
-      else if (b.dataset.basis) { opts.basis = b.dataset.basis; opts.range = ''; reset(); draw.render(); }
+      else if (b.dataset.basis) { opts.basis = b.dataset.basis; opts.range = ''; reset(); }
       else if (b.dataset.kind) { opts.kind = b.dataset.kind; applyKind(); publish(); }
       else if (b.dataset.range) pickRange(b.dataset.range);
       else if (b.id === 'tech-log') { opts.log = !opts.log; chart.overrideYAxis({ paneId: 'candle_pane', name: opts.log ? 'logarithm' : 'normal' }); publish(); }
@@ -744,11 +748,11 @@
     chart.setSymbol({ ticker: code, pricePrecision: 2, volumePrecision: 0 });
     reset();
     chart.setDataLoader({ getBars: getBars });
-    draw.render();
+    publish();
 
     return {
       show: () => chart.resize(),
-      destroy: () => { disposed = true; generation += 1; if (watcher) watcher.disconnect(); lib.dispose(host); }
+      destroy: () => { disposed = true; draw.destroy(); generation += 1; if (watcher) watcher.disconnect(); lib.dispose(host); }
     };
   }
 

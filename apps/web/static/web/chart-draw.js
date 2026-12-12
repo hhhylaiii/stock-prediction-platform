@@ -87,6 +87,13 @@
     return items.filter(item => !ids.has(item.id)).concat(incoming).slice(-MAX_ITEMS);
   }
 
+  function thin(points) {
+    if (points.length <= MAX_POINTS) return points;
+    const every = Math.ceil(points.length / (MAX_POINTS - 1));
+    const kept = points.filter((p, i) => i % every === 0);
+    return kept[kept.length - 1] === points[points.length - 1] ? kept : kept.concat([points[points.length - 1]]);
+  }
+
   function measureText(from, to, bars) {
     const diff = to - from;
     const sign = diff > 0 ? '+' : '';
@@ -144,8 +151,8 @@
       Object.keys(pressed).forEach(k => q('[data-draw-act="' + k + '"]').setAttribute('aria-pressed', String(pressed[k])));
       q('[data-draw-act="undo"]').disabled = !past.length;
       q('[data-draw-act="redo"]').disabled = !future.length;
-      q('[data-draw-act="remove"]').disabled = !state.selected;
-      q('[data-draw-act="clear"]').disabled = !shown().length;
+      q('[data-draw-act="remove"]').disabled = !state.selected || state.hidden;
+      q('[data-draw-act="clear"]').disabled = !shown().length || state.hidden;
       q('[data-draw-act="export"]').disabled = !state.items.length;
       const others = state.items.length - shown().length;
       const other = o.basis() === 'raw' ? 'adjusted' : 'raw';
@@ -164,7 +171,7 @@
 
     function render() {
       stop();
-      state.selected = '';
+      if (!shown().some(item => item.id === state.selected)) state.selected = '';
       o.render(shown(), { locked: state.locked, hidden: state.hidden, magnet: state.magnet });
       paint();
     }
@@ -185,8 +192,9 @@
       future.length = 0;
       state.items = items;
       message = '';
-      save();
+      const saved = save();
       render();
+      return saved;
     }
 
     function step(from, to) {
@@ -202,6 +210,7 @@
       const same = state.tool === toolKey;
       stop();
       if (!same) {
+        if (state.hidden) { state.hidden = false; save(); render(); }
         const tool = toolOf(toolKey);
         state.tool = tool.key;
         const text = q('#tech-draw-text').value.trim().slice(0, MAX_TEXT) || DEFAULT_NOTE;
@@ -214,9 +223,9 @@
       const tool = toolOf(state.tool);
       cancel = null;
       state.tool = '';
-      const item = tool && cleanItem({ id: newId(), tool: tool.key, basis: o.basis(), lib: o.lib, points: points, text: tool.text ? q('#tech-draw-text').value : undefined });
+      const item = tool && cleanItem({ id: newId(), tool: tool.key, basis: o.basis(), lib: o.lib, points: thin(points), text: tool.text ? q('#tech-draw-text').value : undefined });
       if (item) commit(state.items.concat([item]));
-      else paint();
+      else { message = '這條畫線沒有畫完整，沒有存起來。'; paint(); }
     }
 
     function moved(id, points) {
@@ -252,8 +261,11 @@
     function receive(text) {
       const result = parseImport(text, o.code);
       if (result.error) { message = result.error; paint(); return; }
-      commit(merge(state.items, result.items));
-      message = '匯入 ' + result.items.length + ' 條畫線' + (result.dropped ? '，' + result.dropped + ' 條損壞已略過' : '') + '。';
+      const next = merge(state.items, result.items);
+      const cut = state.items.filter(item => !result.items.some(i => i.id === item.id)).length + result.items.length - next.length;
+      if (!commit(next)) { paint(); return; }
+      message = '匯入 ' + result.items.length + ' 條畫線' + (result.dropped ? '，' + result.dropped + ' 條損壞已略過' : '') +
+        (cut ? '，最舊的 ' + cut + ' 條因超過 ' + MAX_ITEMS + ' 條上限被移除' : '') + '。';
       paint();
     }
 
@@ -277,6 +289,18 @@
         b.setAttribute('aria-expanded', String(open));
       }
     });
+    const onStorage = e => {
+      if (e.key !== key) return;
+      const fresh = parseStore(e.newValue);
+      stop();
+      Object.assign(state, { items: fresh.items, locked: fresh.locked, hidden: fresh.hidden });
+      past.length = 0;
+      future.length = 0;
+      message = '另一個分頁改了這檔的畫線，已重新載入；復原紀錄已清空。';
+      render();
+    };
+    global.addEventListener('storage', onStorage);
+
     o.pane.addEventListener('change', e => {
       if (e.target.id !== 'tech-draw-file' || !e.target.files.length) return;
       const input = e.target;
@@ -285,6 +309,7 @@
 
     return {
       render: render,
+      destroy: () => global.removeEventListener('storage', onStorage),
       drawn: drawn,
       moved: moved,
       select: select,
@@ -307,6 +332,7 @@
     parseImport: parseImport,
     merge: merge,
     measureText: measureText,
+    thin: thin,
     rectFigures: rectFigures,
     measureFigures: measureFigures,
     toolsHtml: toolsHtml,
