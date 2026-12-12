@@ -1,17 +1,20 @@
 import json
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import pytest
 from playwright.sync_api import Locator, Page, expect
 from pytest_django.live_server_helper import LiveServer
 
-from tests.e2e.test_stock_chart import chart, chart_box, open_tech
+from apps.market.models import DailyPrice
+from tests.e2e.test_stock_chart import chart, chart_box, drag_right, open_tech
 
 pytestmark = pytest.mark.e2e
 
 KEY = "twp-draw-2317"
+TAIPEI = ZoneInfo("Asia/Taipei")
 
 
 def tool(page: Page, label: str) -> Locator:
@@ -376,3 +379,132 @@ def test_a_long_brush_stroke_is_thinned_to_the_point_limit(
     assert (
         page.evaluate("new Set(TwpDraw.thin(Array.from({length: 2001}, (_, i) => i))).size") == 1001
     )
+
+
+CLICKS = {
+    "趨勢線": ("segment", 2),
+    "射線": ("ray", 2),
+    "延長線": ("extended", 2),
+    "水平線": ("horizontal", 1),
+    "垂直線": ("vertical", 1),
+    "平行通道": ("channel", 3),
+    "費波納契": ("fibonacci", 2),
+    "價格線": ("price", 1),
+    "文字註記": ("note", 1),
+}
+
+
+@pytest.mark.parametrize("label", list(CLICKS))
+def test_every_click_tool_draws_on_the_price_pane(
+    page: Page, live_server: LiveServer, history: list[date], label: str
+) -> None:
+    key, count = CLICKS[label]
+    open_tech(page, live_server)
+    box = chart_box(page)
+    tool(page, label).click()
+
+    for n in range(count):
+        x, y = (
+            box["x"] + box["width"] * (0.3 + 0.15 * n),
+            box["y"] + box["height"] * (0.5 - 0.1 * n),
+        )
+        page.mouse.move(x, y, steps=4)
+        page.mouse.click(x, y)
+
+    expect(chart(page)).to_have_attribute("data-drawings-shown", "1")
+    (saved,) = stored(page)["items"]
+    assert (saved["tool"], len(saved["points"])) == (key, count)
+
+
+def test_a_brush_stroke_is_drawn_by_dragging(
+    page: Page, live_server: LiveServer, history: list[date]
+) -> None:
+    open_tech(page, live_server)
+    tool(page, "筆刷").click()
+
+    drag(page, 0.4, 0.5, -60)
+
+    expect(chart(page)).to_have_attribute("data-drawings-shown", "1")
+    (saved,) = stored(page)["items"]
+    assert saved["tool"] == "brush"
+    assert len(saved["points"]) >= 2
+
+
+def test_a_line_started_on_a_lower_pane_is_not_kept(
+    page: Page, live_server: LiveServer, history: list[date]
+) -> None:
+    open_tech(page, live_server)
+    box = chart_box(page)
+    tool(page, "水平線").click()
+
+    x, y = box["x"] + box["width"] * 0.5, box["y"] + box["height"] - 50
+    page.mouse.move(x, y, steps=4)
+    page.mouse.click(x, y)
+
+    expect(page.locator("#tech-draw-note")).to_contain_text("畫線只能畫在價格圖上")
+    expect(chart(page)).to_have_attribute("data-drawings", "0")
+    expect(chart(page)).to_have_attribute("data-draw-tool", "")
+
+
+def test_a_right_click_leaves_a_drawing_alone(
+    page: Page, live_server: LiveServer, history: list[date]
+) -> None:
+    open_tech(page, live_server)
+    line_at(page, (0.3, 0.5), (0.7, 0.5))
+    expect(chart(page)).to_have_attribute("data-drawings-shown", "1")
+    box = chart_box(page)
+
+    x, y = box["x"] + box["width"] * 0.5, box["y"] + box["height"] * 0.5
+    page.mouse.move(x, y)
+    page.mouse.click(x, y, button="right")
+    drag_right(page, 40)
+
+    expect(chart(page)).to_have_attribute("data-drawings-shown", "1")
+    assert len(stored(page)["items"]) == 1
+
+
+def test_the_magnet_snaps_new_points_to_the_bar(
+    page: Page, live_server: LiveServer, history: list[date]
+) -> None:
+    open_tech(page, live_server)
+    action(page, "磁吸").click()
+
+    line_at(page, (0.4, 0.45), (0.6, 0.35))
+
+    expect(chart(page)).to_have_attribute("data-drawings", "1")
+    for point in stored(page)["items"][0]["points"]:
+        day = datetime.fromtimestamp(point["t"] / 1000, TAIPEI).date()
+        bar = DailyPrice.objects.get(stock_id="2317", date=day)
+        assert point["v"] in {
+            float(v) for v in (bar.open, bar.high, bar.low, bar.close) if v is not None
+        }
+
+
+def test_the_drawing_limit_refuses_one_more(
+    page: Page, live_server: LiveServer, history: list[date]
+) -> None:
+    seed(page, live_server, {"v": 1, "items": [item(f"i{n}") for n in range(501)]})
+    expect(page.locator("#tech-draw-note")).to_contain_text("最舊的 1 條沒有載入")
+    expect(chart(page)).to_have_attribute("data-drawings", "500")
+
+    line_at(page, (0.3, 0.5), (0.7, 0.4))
+
+    expect(page.locator("#tech-draw-note")).to_contain_text("已有 500 條畫線")
+    expect(chart(page)).to_have_attribute("data-drawings", "500")
+
+
+def test_adjusted_drawings_from_an_older_anchor_carry_a_note(
+    page: Page, live_server: LiveServer, history: list[date]
+) -> None:
+    old = item("a", basis="adjusted", adjustedTo="2020-01-02")
+    seed(page, live_server, {"v": 1, "items": [old]})
+    page.locator("#tech-basis [data-basis=adjusted]").click()
+
+    expect(page.locator("#tech-draw-note")).to_contain_text("1 條還原權息畫線畫在")
+    expect(page.locator("#tech-draw-note")).to_contain_text("位置可能偏移")
+    action(page, "全部刪除").click()
+    line_at(page, (0.3, 0.5), (0.7, 0.4))
+    expect(chart(page)).to_have_attribute("data-drawings", "1")
+    (saved,) = stored(page)["items"]
+    assert saved["adjustedTo"] == history[-1].isoformat()
+    expect(page.locator("#tech-draw-note")).to_be_hidden()
