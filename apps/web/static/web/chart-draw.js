@@ -122,7 +122,7 @@
     const up = points[1].value >= points[0].value;
     const bars = barSpace > 0 ? Math.round(Math.abs(b.x - a.x) / barSpace) : 0;
     return [
-      { type: 'rect', attrs: box(a, b), styles: { style: 'fill', color: up ? 'rgba(240,75,75,.18)' : 'rgba(29,179,122,.18)' } },
+      { type: 'rect', attrs: box(a, b), styles: { style: 'fill', color: up ? 'rgba(244,0,0,.18)' : 'rgba(0,208,0,.18)' } },
       label((a.x + b.x) / 2, Math.min(a.y, b.y) - 4, measureText(points[0].value, points[1].value, bars))
     ];
   }

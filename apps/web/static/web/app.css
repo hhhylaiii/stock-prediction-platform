@@ -2,7 +2,7 @@
   --bg:#1B1B1A; --surface:#222221; --raised:#2A2A28; --hover:#232322;
   --line:#2E2E2B; --line-strong:#3E3E3A; --line-soft:#262625;
   --ink:#ECEAE4; --ink-2:#A3A19A; --ink-3:#8A887F; --ink-4:#6B6A64;
-  --up:#F04B4B; --down:#1DB37A; --warn:#E08E8A; --model:#7FA6D6; --model-soft:rgba(127,166,214,.26); --model-band:rgba(127,166,214,.22);
+  --up:#F40000; --down:#00D000; --warn:#E08E8A; --model:#7FA6D6; --model-soft:rgba(127,166,214,.26); --model-band:rgba(127,166,214,.22);
   --font:'IBM Plex Sans','Noto Sans TC',system-ui,-apple-system,sans-serif;
   color-scheme:dark;
 }
