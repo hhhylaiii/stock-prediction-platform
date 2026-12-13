@@ -10,7 +10,7 @@
   const BASES = [['raw', '原始成交價'], ['adjusted', '還原權息']];
   const RANGES = [['1m', '1 月'], ['3m', '3 月'], ['6m', '6 月'], ['ytd', '今年'], ['1y', '1 年'], ['5y', '5 年'], ['all', '全部']];
   const CANDLE_TYPE = { candle: 'candle_solid', hollow: 'candle_up_stroke', ohlc: 'ohlc', line: 'area', area: 'area' };
-  const COLOR = { up: '#E08E8A', down: '#4FAE97', flat: '#A3A19A', ink: '#ECEAE4', ink2: '#A3A19A', ink4: '#6B6A64', grid: '#262625', line: '#2E2E2B', model: '#7FA6D6' };
+  const COLOR = { up: '#F04B4B', down: '#1DB37A', flat: '#A3A19A', ink: '#ECEAE4', ink2: '#A3A19A', ink4: '#6B6A64', grid: '#262625', line: '#2E2E2B', model: '#7FA6D6' };
 
   const DRAW_COLOR = '#D6B25E';
   const LINE_COLORS = ['#D6B25E', '#B48EAD', '#C9C7C0', '#8FBF9F', '#E3A2C2'];
@@ -43,7 +43,7 @@
       tooltip: { showRule: 'none' },
       lastValueMark: { show: false },
       lines: LINE_COLORS.map(lineStyle),
-      bars: [{ style: 'fill', borderStyle: 'solid', borderSize: 1, borderDashedValue: [2, 2], upColor: 'rgba(224,142,138,.7)', downColor: 'rgba(79,174,151,.7)', noChangeColor: COLOR.flat }]
+      bars: [{ style: 'fill', borderStyle: 'solid', borderSize: 1, borderDashedValue: [2, 2], upColor: 'rgba(240,75,75,.7)', downColor: 'rgba(29,179,122,.7)', noChangeColor: COLOR.flat }]
     },
     xAxis: { axisLine: { color: COLOR.line }, tickLine: { color: COLOR.line }, tickText: { color: COLOR.ink2 } },
     yAxis: { axisLine: { color: COLOR.line }, tickLine: { color: COLOR.line }, tickText: { color: COLOR.ink2 } },
@@ -165,7 +165,7 @@
     registered = true;
     const signed = key => ({ data }) => {
       const v = data.current ? data.current[key] : undefined;
-      const color = v > 0 ? 'rgba(224,142,138,.7)' : v < 0 ? 'rgba(79,174,151,.7)' : COLOR.flat;
+      const color = v > 0 ? 'rgba(240,75,75,.7)' : v < 0 ? 'rgba(29,179,122,.7)' : COLOR.flat;
       return { style: 'fill', color: color, borderColor: color };
     };
     CHIPS.PANES.forEach(p => lib.registerIndicator({
