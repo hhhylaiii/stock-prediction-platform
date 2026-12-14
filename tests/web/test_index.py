@@ -9,7 +9,10 @@ ASSETS = (
     "web/chart-chips.js",
     "web/chart-data.js",
     "web/chart-draw.js",
+    "web/chart-forecast-view.js",
     "web/chart-forecast.js",
+    "web/chart-indicators.js",
+    "web/chart-theme.js",
     "web/chart.js",
     "web/vendor/klinecharts-10.1.1.min.js",
 )
