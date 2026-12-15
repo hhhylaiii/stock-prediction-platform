@@ -7,67 +7,69 @@
   const RANGES = [['1m', '1 月'], ['3m', '3 月'], ['6m', '6 月'], ['ytd', '今年'], ['1y', '1 年'], ['5y', '5 年'], ['all', '全部']];
   const CANDLE_TYPE = { candle: 'candle_solid', hollow: 'candle_up_stroke', ohlc: 'ohlc', line: 'area', area: 'area' };
   const PREFS = global.TwpPrefs;
-  const COLOR = { flat: '#A3A19A', ink: '#ECEAE4', ink2: '#A3A19A', ink4: '#6B6A64', grid: '#262625', line: '#2E2E2B', model: '#7FA6D6' };
+  const color = PREFS.color, alpha = PREFS.alpha;
+  const cssColor = token => 'var(--' + token + ')';
+  const CLEAR = 'rgba(0,0,0,0)';
 
-  const DRAW_COLOR = '#D6B25E';
-  const LINE_COLORS = ['#D6B25E', '#B48EAD', '#C9C7C0', '#8FBF9F', '#E3A2C2'];
-  const PALETTES = { EMA: ['#E3A2C2', '#6FC2C9'], BOLL: ['#9A9890', '#E3C77F', '#9A9890'] };
+  const LINE_TOKENS = ['ind-1', 'ind-2', 'ind-3', 'ind-4', 'ind-5'];
+  const PALETTE_TOKENS = { EMA: ['ind-5', 'ind-6'], BOLL: ['ind-7', 'ind-8', 'ind-7'] };
+  const COMPARE_TOKEN = 'ind-5';
   const SUB_HEIGHT = 72;
   const SEPARATOR = 1;
-  const COMPARE_COLOR = '#E3A2C2';
-  const lineStyle = color => ({ style: 'solid', smooth: false, size: 1, dashedValue: [2, 2], color: color });
+  const lineStyle = c => ({ style: 'solid', smooth: false, size: 1, dashedValue: [2, 2], color: c });
+  const palette = name => (PALETTE_TOKENS[name] || LINE_TOKENS).map(color);
 
   const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
-  const STYLES = {
-    grid: { horizontal: { color: COLOR.grid }, vertical: { show: false } },
-    candle: {
-      type: 'candle_solid',
-      bar: { compareRule: 'current_open', noChangeColor: COLOR.flat, noChangeBorderColor: COLOR.flat, noChangeWickColor: COLOR.flat },
-      area: { lineColor: COLOR.model, lineSize: 1.5, backgroundColor: 'rgba(0,0,0,0)', point: { show: false } },
-      priceMark: {
-        high: { color: COLOR.ink2 }, low: { color: COLOR.ink2 },
-        last: { upColor: COLOR.ink4, downColor: COLOR.ink4, noChangeColor: COLOR.ink4 }
-      },
-      tooltip: { showRule: 'none' }
-    },
-    indicator: {
-      tooltip: { showRule: 'none' },
-      lastValueMark: { show: false },
-      lines: LINE_COLORS.map(lineStyle)
-    },
-    xAxis: { axisLine: { color: COLOR.line }, tickLine: { color: COLOR.line }, tickText: { color: COLOR.ink2 } },
-    yAxis: { axisLine: { color: COLOR.line }, tickLine: { color: COLOR.line }, tickText: { color: COLOR.ink2 } },
-    separator: { size: SEPARATOR, color: COLOR.line },
-    overlay: {
-      point: { color: DRAW_COLOR, borderColor: 'rgba(214,178,94,.35)', activeColor: DRAW_COLOR, activeBorderColor: 'rgba(214,178,94,.35)' },
-      line: { color: DRAW_COLOR },
-      rect: { color: 'rgba(214,178,94,.12)', borderColor: DRAW_COLOR },
-      polygon: { color: 'rgba(214,178,94,.12)', borderColor: DRAW_COLOR },
-      text: { color: '#1B1B1A', backgroundColor: DRAW_COLOR, borderColor: DRAW_COLOR }
-    },
-    crosshair: {
-      horizontal: { line: { color: COLOR.ink4 }, text: { backgroundColor: '#33332F', borderColor: '#33332F', color: COLOR.ink } },
-      vertical: { line: { color: COLOR.ink4 }, text: { backgroundColor: '#33332F', borderColor: '#33332F', color: COLOR.ink } }
-    }
-  };
-
-  function updownStyles() {
-    const up = PREFS.color('up'), down = PREFS.color('down');
+  function styles() {
+    const flat = color('ink-2'), ink = color('ink'), ink2 = color('ink-2'), ink4 = color('ink-4'), line = color('line');
+    const up = color('up'), down = color('down'), draw = color('draw'), pressed = color('pressed');
+    const axis = { axisLine: { color: line }, tickLine: { color: line }, tickText: { color: ink2 } };
+    const cross = { line: { color: ink4 }, text: { backgroundColor: pressed, borderColor: pressed, color: ink } };
     return {
-      candle: { bar: { upColor: up, downColor: down, upBorderColor: up, downBorderColor: down, upWickColor: up, downWickColor: down } },
-      indicator: { bars: [{ style: 'fill', borderStyle: 'solid', borderSize: 1, borderDashedValue: [2, 2], upColor: PREFS.alpha('up', 0.7), downColor: PREFS.alpha('down', 0.7), noChangeColor: COLOR.flat }] }
+      grid: { horizontal: { color: color('line-soft') }, vertical: { show: false } },
+      candle: {
+        bar: {
+          compareRule: 'current_open',
+          upColor: up, downColor: down, noChangeColor: flat,
+          upBorderColor: up, downBorderColor: down, noChangeBorderColor: flat,
+          upWickColor: up, downWickColor: down, noChangeWickColor: flat
+        },
+        area: { lineColor: color('model'), lineSize: 1.5, point: { show: false } },
+        priceMark: {
+          high: { color: ink2 }, low: { color: ink2 },
+          last: { upColor: ink4, downColor: ink4, noChangeColor: ink4 }
+        },
+        tooltip: { showRule: 'none' }
+      },
+      indicator: {
+        tooltip: { showRule: 'none' },
+        lastValueMark: { show: false },
+        lines: LINE_TOKENS.map(color).map(lineStyle),
+        bars: [{ style: 'fill', borderStyle: 'solid', borderSize: 1, borderDashedValue: [2, 2], upColor: alpha('up', 0.7), downColor: alpha('down', 0.7), noChangeColor: flat }]
+      },
+      xAxis: axis,
+      yAxis: axis,
+      separator: { size: SEPARATOR, color: line },
+      overlay: {
+        point: { color: draw, borderColor: alpha('draw', 0.35), activeColor: draw, activeBorderColor: alpha('draw', 0.35) },
+        line: { color: draw },
+        rect: { color: alpha('draw', 0.12), borderColor: draw },
+        polygon: { color: alpha('draw', 0.12), borderColor: draw },
+        text: { color: color('on-accent'), backgroundColor: draw, borderColor: draw }
+      },
+      crosshair: { horizontal: cross, vertical: cross }
     };
   }
 
-  const AREA_FILL = [{ offset: 0, color: 'rgba(127,166,214,.02)' }, { offset: 1, color: 'rgba(127,166,214,.26)' }];
+  const areaFill = () => [{ offset: 0, color: alpha('model', 0.02) }, { offset: 1, color: alpha('model', 0.26) }];
 
   const segHtml = (id, label, items, attr) => '<div class="seg" role="group" aria-label="' + label + '" id="' + id + '">' +
     items.map(([key, text]) => '<button type="button" data-' + attr + '="' + key + '" aria-pressed="false">' + text + '</button>').join('') + '</div>';
 
   const fmt = (v, d) => v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
   const priceText = v => fmt(v, v >= 1000 ? 0 : 2);
-  const colorOf = x => x > 0 ? 'var(--up)' : x < 0 ? 'var(--down)' : COLOR.flat;
+  const colorOf = x => x > 0 ? 'var(--up)' : x < 0 ? 'var(--down)' : 'var(--ink-2)';
 
   function infoHtml(bar, prev, period, basis) {
     if (!bar) return '';
@@ -90,16 +92,19 @@
     BASES: BASES,
     RANGES: RANGES,
     CANDLE_TYPE: CANDLE_TYPE,
-    COLOR: COLOR,
-    LINE_COLORS: LINE_COLORS,
-    PALETTES: PALETTES,
+    CLEAR: CLEAR,
+    LINE_TOKENS: LINE_TOKENS,
+    PALETTE_TOKENS: PALETTE_TOKENS,
+    COMPARE_TOKEN: COMPARE_TOKEN,
     SUB_HEIGHT: SUB_HEIGHT,
     SEPARATOR: SEPARATOR,
-    COMPARE_COLOR: COMPARE_COLOR,
-    STYLES: STYLES,
-    updownStyles: updownStyles,
-    AREA_FILL: AREA_FILL,
+    styles: styles,
+    areaFill: areaFill,
+    palette: palette,
     lineStyle: lineStyle,
+    color: color,
+    alpha: alpha,
+    cssColor: cssColor,
     esc: esc,
     fmt: fmt,
     segHtml: segHtml,

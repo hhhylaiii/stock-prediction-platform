@@ -71,7 +71,7 @@ def test_green_up_swaps_candles_and_numbers_keeps_the_chart_and_survives_a_reloa
     expect(page.locator("[data-value='green-up']")).to_have_attribute("aria-pressed", "true")
     assert page.evaluate(ALPHAS) == ["rgba(0,208,0,0.7)", "rgba(244,0,0,0.18)"]
     assert {name: chart(page).get_attribute(name) for name in before} == before
-    assert stored(page) == {"updown": "green-up"}
+    assert stored(page) == {"updown": "green-up", "theme": "dark"}
 
     page.reload()
     expect(page.locator("html")).to_have_attribute("data-updown", "green-up")
@@ -83,7 +83,7 @@ def test_green_up_swaps_candles_and_numbers_keeps_the_chart_and_survives_a_reloa
     pick(page, "紅漲綠跌")
     expect(chart(page)).to_have_attribute("data-up-color", "#F40000")
     expect(change(page)).to_have_css("color", RED)
-    assert stored(page) == {"updown": "red-up"}
+    assert stored(page) == {"updown": "red-up", "theme": "dark"}
 
 
 @pytest.mark.parametrize(
