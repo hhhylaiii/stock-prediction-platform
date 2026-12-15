@@ -1047,7 +1047,7 @@
           ? '<div>開 ' + fmtPrice(d.open) + '　高 ' + fmtPrice(d.high) + '　低 ' + fmtPrice(d.low) + '　收 ' + fmtPrice(d.close) + '　<span style="color:' + colorOf(chg) + '">' + sgn(chg, 2) + '</span></div><div class="muted">' + volume + (ma5[idx] !== null ? '　5 日均 ' + fmtPrice(ma5[idx]) : '') + (ma20[idx] !== null ? '　20 日均 ' + fmtPrice(ma20[idx]) : '') + '</div>'
           : '<div>收盤 ' + fmtPrice(d.close) + '　<span style="color:' + colorOf(chg) + '">' + sgn(chg, 2) + '</span></div><div class="muted">' + volume + '</div>';
         hc.setAttribute('cy', y(d.close));
-        hc.setAttribute('fill', candle ? (d.close >= d.open ? '#F40000' : '#00D000') : '#ECEAE4');
+        hc.setAttribute('fill', candle ? (d.close >= d.open ? 'var(--up)' : 'var(--down)') : '#ECEAE4');
         hc.style.display = '';
       }
       hx.setAttribute('x1', px); hx.setAttribute('x2', px); hc.setAttribute('cx', px);

@@ -66,7 +66,7 @@
     registered = true;
     const signed = key => ({ data }) => {
       const v = data.current ? data.current[key] : undefined;
-      const color = v > 0 ? 'rgba(244,0,0,.7)' : v < 0 ? 'rgba(0,208,0,.7)' : COLOR.flat;
+      const color = v > 0 ? global.TwpPrefs.alpha('up', 0.7) : v < 0 ? global.TwpPrefs.alpha('down', 0.7) : COLOR.flat;
       return { style: 'fill', color: color, borderColor: color };
     };
     CHIPS.PANES.forEach(p => lib.registerIndicator({
