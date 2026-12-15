@@ -18,6 +18,9 @@ RED_UP_VOLUME = "rgba(244,0,0,0.7) rgba(0,208,0,0.7)"
 GREEN_UP_VOLUME = "rgba(0,208,0,0.7) rgba(244,0,0,0.7)"
 
 
+ALPHAS = "[TwpPrefs.alpha('up', 0.7), TwpPrefs.alpha('down', 0.18)]"
+
+
 def change(page: Page) -> Locator:
     return page.locator("#view-stock .price .chg")
 
@@ -44,6 +47,7 @@ def test_red_up_is_the_default_and_keeps_the_current_colors(
     expect(change(page)).to_have_css("color", RED)
     expect(page.locator("#prefs-panel")).to_be_hidden()
     assert stored(page) is None
+    assert page.evaluate(ALPHAS) == ["rgba(244,0,0,0.7)", "rgba(0,208,0,0.18)"]
 
 
 def test_green_up_swaps_candles_and_numbers_keeps_the_chart_and_survives_a_reload(
@@ -65,6 +69,7 @@ def test_green_up_swaps_candles_and_numbers_keeps_the_chart_and_survives_a_reloa
     expect(chart(page)).to_have_attribute("data-volume-colors", GREEN_UP_VOLUME)
     expect(change(page)).to_have_css("color", GREEN)
     expect(page.locator("[data-value='green-up']")).to_have_attribute("aria-pressed", "true")
+    assert page.evaluate(ALPHAS) == ["rgba(0,208,0,0.7)", "rgba(244,0,0,0.18)"]
     assert {name: chart(page).get_attribute(name) for name in before} == before
     assert stored(page) == {"updown": "green-up"}
 
@@ -124,3 +129,22 @@ def test_the_panel_fits_a_phone_and_closes_on_escape_or_an_outside_tap(
     page.locator("footer").click()
     expect(panel).to_be_hidden()
     expect(toggle).to_have_attribute("aria-expanded", "false")
+
+
+def test_the_forecast_chart_hover_dot_follows_the_choice(
+    page: Page, live_server: LiveServer, history: list[date]
+) -> None:
+    page.goto(f"{live_server.url}/#stock-2317")
+    pick(page, "綠漲紅跌")
+    page.keyboard.press("Escape")
+    overlay = page.locator("#price-chart .overlay")
+    box = overlay.bounding_box()
+    assert box is not None
+
+    overlay.hover(position={"x": box["width"] / 3, "y": box["height"] / 2})
+
+    dot = page.locator("#price-chart .hc")
+    expect(dot).to_be_visible()
+    fill = dot.get_attribute("fill")
+    assert fill in ("var(--up)", "var(--down)")
+    expect(dot).to_have_css("fill", GREEN if fill == "var(--up)" else RED)

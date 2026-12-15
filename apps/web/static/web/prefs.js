@@ -69,7 +69,7 @@
       const b = e.target.closest('[data-pref]');
       if (b) { set(b.dataset.pref, b.dataset.value); sync(); }
     });
-    doc.addEventListener('click', e => { if (!panel.hidden && !panel.contains(e.target) && !toggle.contains(e.target)) open(false); });
+    doc.addEventListener('pointerdown', e => { if (!panel.hidden && !panel.contains(e.target) && !toggle.contains(e.target)) open(false); });
     doc.addEventListener('keydown', e => { if (e.key === 'Escape' && !panel.hidden) { open(false); toggle.focus(); } });
   }
 
