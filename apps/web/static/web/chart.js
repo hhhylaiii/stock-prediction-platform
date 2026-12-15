@@ -5,7 +5,7 @@
   const MIN_SPACE = 1;
   const MAX_SPACE = 50;
   const RIGHT_GAP = 16;
-  const { PERIODS, KINDS, BASES, RANGES, CANDLE_TYPE, STYLES, AREA_FILL, esc, segHtml, infoHtml } = global.TwpChartTheme;
+  const { PERIODS, KINDS, BASES, RANGES, CANDLE_TYPE, STYLES, AREA_FILL, esc, segHtml, infoHtml, updownStyles } = global.TwpChartTheme;
   const { isoOf, series, rangeStart } = global.TwpChartData;
   const IND = global.TwpChartInd;
   const VIEW = global.TwpForecastView;
@@ -59,6 +59,7 @@
       layout: { barSpaceLimit: { min: MIN_SPACE, max: MAX_SPACE } },
       formatter: { formatDate: p => p.type === 'xAxis' ? lib.utils.formatDate(p.dateTimeFormat, p.timestamp, p.template) : isoOf(p.timestamp) }
     });
+    chart.setStyles(updownStyles());
     chart.setOffsetRightDistance(RIGHT_GAP);
 
     IND.registerChips(lib);
@@ -139,7 +140,11 @@
       host.dataset.basis = opts.basis;
       host.dataset.kind = opts.kind;
       host.dataset.log = String(opts.log);
-      host.dataset.candle = chart.getStyles().candle.type;
+      const styles = chart.getStyles();
+      host.dataset.upColor = styles.candle.bar.upColor;
+      host.dataset.downColor = styles.candle.bar.downColor;
+      host.dataset.volumeColors = styles.indicator.bars.map(b => b.upColor + ' ' + b.downColor).join('|');
+      host.dataset.candle = styles.candle.type;
       host.dataset.axis = (chart.getYAxes({ paneId: 'candle_pane' })[0] || {}).name || '';
       host.dataset.firstClose = list.length ? String(Math.round(list[0].close * 1e4) / 1e4) : '';
       host.dataset.range = opts.range;
@@ -335,10 +340,11 @@
     chart.setDataLoader({ getBars: getBars });
     publish();
     fc.start();
+    const unwatchPrefs = global.TwpPrefs.onChange(() => { chart.setStyles(updownStyles()); publish(); });
 
     return {
       show: () => chart.resize(),
-      destroy: () => { disposed = true; draw.destroy(); fc.destroy(); generation += 1; if (watcher) watcher.disconnect(); lib.dispose(host); }
+      destroy: () => { disposed = true; unwatchPrefs(); draw.destroy(); fc.destroy(); generation += 1; if (watcher) watcher.disconnect(); lib.dispose(host); }
     };
   }
 

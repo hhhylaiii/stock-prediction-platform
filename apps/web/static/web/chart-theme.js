@@ -6,7 +6,8 @@
   const BASES = [['raw', '原始成交價'], ['adjusted', '還原權息']];
   const RANGES = [['1m', '1 月'], ['3m', '3 月'], ['6m', '6 月'], ['ytd', '今年'], ['1y', '1 年'], ['5y', '5 年'], ['all', '全部']];
   const CANDLE_TYPE = { candle: 'candle_solid', hollow: 'candle_up_stroke', ohlc: 'ohlc', line: 'area', area: 'area' };
-  const COLOR = { up: '#F40000', down: '#00D000', flat: '#A3A19A', ink: '#ECEAE4', ink2: '#A3A19A', ink4: '#6B6A64', grid: '#262625', line: '#2E2E2B', model: '#7FA6D6' };
+  const PREFS = global.TwpPrefs;
+  const COLOR = { flat: '#A3A19A', ink: '#ECEAE4', ink2: '#A3A19A', ink4: '#6B6A64', grid: '#262625', line: '#2E2E2B', model: '#7FA6D6' };
 
   const DRAW_COLOR = '#D6B25E';
   const LINE_COLORS = ['#D6B25E', '#B48EAD', '#C9C7C0', '#8FBF9F', '#E3A2C2'];
@@ -22,12 +23,7 @@
     grid: { horizontal: { color: COLOR.grid }, vertical: { show: false } },
     candle: {
       type: 'candle_solid',
-      bar: {
-        compareRule: 'current_open',
-        upColor: COLOR.up, downColor: COLOR.down, noChangeColor: COLOR.flat,
-        upBorderColor: COLOR.up, downBorderColor: COLOR.down, noChangeBorderColor: COLOR.flat,
-        upWickColor: COLOR.up, downWickColor: COLOR.down, noChangeWickColor: COLOR.flat
-      },
+      bar: { compareRule: 'current_open', noChangeColor: COLOR.flat, noChangeBorderColor: COLOR.flat, noChangeWickColor: COLOR.flat },
       area: { lineColor: COLOR.model, lineSize: 1.5, backgroundColor: 'rgba(0,0,0,0)', point: { show: false } },
       priceMark: {
         high: { color: COLOR.ink2 }, low: { color: COLOR.ink2 },
@@ -38,8 +34,7 @@
     indicator: {
       tooltip: { showRule: 'none' },
       lastValueMark: { show: false },
-      lines: LINE_COLORS.map(lineStyle),
-      bars: [{ style: 'fill', borderStyle: 'solid', borderSize: 1, borderDashedValue: [2, 2], upColor: 'rgba(244,0,0,.7)', downColor: 'rgba(0,208,0,.7)', noChangeColor: COLOR.flat }]
+      lines: LINE_COLORS.map(lineStyle)
     },
     xAxis: { axisLine: { color: COLOR.line }, tickLine: { color: COLOR.line }, tickText: { color: COLOR.ink2 } },
     yAxis: { axisLine: { color: COLOR.line }, tickLine: { color: COLOR.line }, tickText: { color: COLOR.ink2 } },
@@ -57,6 +52,14 @@
     }
   };
 
+  function updownStyles() {
+    const up = PREFS.color('up'), down = PREFS.color('down');
+    return {
+      candle: { bar: { upColor: up, downColor: down, upBorderColor: up, downBorderColor: down, upWickColor: up, downWickColor: down } },
+      indicator: { bars: [{ style: 'fill', borderStyle: 'solid', borderSize: 1, borderDashedValue: [2, 2], upColor: PREFS.alpha('up', 0.7), downColor: PREFS.alpha('down', 0.7), noChangeColor: COLOR.flat }] }
+    };
+  }
+
   const AREA_FILL = [{ offset: 0, color: 'rgba(127,166,214,.02)' }, { offset: 1, color: 'rgba(127,166,214,.26)' }];
 
   const segHtml = (id, label, items, attr) => '<div class="seg" role="group" aria-label="' + label + '" id="' + id + '">' +
@@ -64,7 +67,7 @@
 
   const fmt = (v, d) => v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
   const priceText = v => fmt(v, v >= 1000 ? 0 : 2);
-  const colorOf = x => x > 0 ? COLOR.up : x < 0 ? COLOR.down : COLOR.flat;
+  const colorOf = x => x > 0 ? 'var(--up)' : x < 0 ? 'var(--down)' : COLOR.flat;
 
   function infoHtml(bar, prev, period, basis) {
     if (!bar) return '';
@@ -94,6 +97,7 @@
     SEPARATOR: SEPARATOR,
     COMPARE_COLOR: COMPARE_COLOR,
     STYLES: STYLES,
+    updownStyles: updownStyles,
     AREA_FILL: AREA_FILL,
     lineStyle: lineStyle,
     esc: esc,

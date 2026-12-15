@@ -14,6 +14,7 @@ ASSETS = (
     "web/chart-indicators.js",
     "web/chart-theme.js",
     "web/chart.js",
+    "web/prefs.js",
     "web/vendor/klinecharts-10.1.1.min.js",
 )
 
@@ -57,3 +58,13 @@ def test_assets_are_served_without_collectstatic(client: Client, asset: str) -> 
 @pytest.mark.parametrize("method", ["post", "put", "delete"])
 def test_index_only_answers_reads(client: Client, method: str) -> None:
     assert getattr(client, method)("/").status_code == 405
+
+
+def test_prefs_load_blocking_in_the_head_before_any_other_script(client: Client) -> None:
+    html = client.get("/").content.decode()
+    head = html[: html.index("</head>")]
+    tag = '<script src="/static/web/prefs.js"></script>'
+
+    assert tag in head
+    assert head.index("<script") == head.index(tag)
+    assert head.index('rel="stylesheet"') < head.index(tag)

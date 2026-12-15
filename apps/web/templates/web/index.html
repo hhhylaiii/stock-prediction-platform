@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>台股預測</title>
 <link rel="stylesheet" href="{% static 'web/app.css' %}">
+<script src="{% static 'web/prefs.js' %}"></script>
 <script src="{% static 'web/vendor/klinecharts-10.1.1.min.js' %}" defer></script>
 <script src="{% static 'web/api.js' %}" defer></script>
 <script src="{% static 'web/chart-data.js' %}" defer></script>
@@ -28,6 +29,16 @@
 <a href="#models" data-nav="models">模型與資料</a>
 </nav>
 <div class="status" id="status" aria-live="polite"><span>載入中…</span></div>
+<div class="prefs">
+<button type="button" class="ghost" id="prefs-toggle" aria-expanded="false" aria-controls="prefs-panel">設定</button>
+<div class="prefs-panel" id="prefs-panel" role="group" aria-label="顯示設定" hidden>
+<div class="control"><span>漲跌顏色</span>
+<div class="seg" role="group" aria-label="漲跌顏色" id="pref-updown">
+<button type="button" data-pref="updown" data-value="red-up" aria-pressed="true">紅漲綠跌</button>
+<button type="button" data-pref="updown" data-value="green-up" aria-pressed="false">綠漲紅跌</button>
+</div></div>
+</div>
+</div>
 </div>
 </header>
 
