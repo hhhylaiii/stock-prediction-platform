@@ -26,6 +26,10 @@ LIGHT = {
 }
 DARK_LINES = "#D6B25E #B48EAD #C9C7C0 #8FBF9F #E3A2C2"
 LIGHT_LINES = "#8C6A1D #8A5A86 #6B6A63 #3C7D52 #B5487F"
+DARK_EMA = "EMA:#E3A2C2/#6FC2C9"
+LIGHT_EMA = "EMA:#B5487F/#1D7E87"
+DARK_AREA = "rgba(127,166,214,0.02) rgba(127,166,214,0.26)"
+LIGHT_AREA = "rgba(62,111,168,0.02) rgba(62,111,168,0.26)"
 RGB = {
     "#F40000": "rgb(244, 0, 0)",
     "#00D000": "rgb(0, 208, 0)",
@@ -105,6 +109,13 @@ def test_switching_to_light_restyles_in_place_and_survives_a_reload(
     page: Page, live_server: LiveServer, history: list[date]
 ) -> None:
     open_tech(page, live_server)
+    page.locator("#tech-ind summary").click()
+    page.locator("#tech-ind [data-ind=EMA]").click()
+    page.locator("#tech-ind summary").click()
+    page.locator("#tech-kind [data-kind=area]").click()
+    expect(chart(page)).to_have_attribute("data-palette-colors", DARK_EMA)
+    expect(chart(page)).to_have_attribute("data-area-fill", DARK_AREA)
+    expect(chart(page)).to_have_attribute("data-draw-color", "#D6B25E")
     line_at(page, (0.4, 0.3), (0.7, 0.2))
     expect(chart(page)).to_have_attribute("data-drawings", "1")
     before = {
@@ -120,6 +131,10 @@ def test_switching_to_light_restyles_in_place_and_survives_a_reload(
     expect(chart(page)).to_have_attribute("data-axis-color", LIGHT["axis"])
     expect(chart(page)).to_have_attribute("data-line-colors", LIGHT_LINES)
     expect(chart(page)).to_have_attribute("data-up-color", "#D60000")
+    expect(chart(page)).to_have_attribute("data-palette-colors", LIGHT_EMA)
+    expect(chart(page)).to_have_attribute("data-area-fill", LIGHT_AREA)
+    expect(chart(page)).to_have_attribute("data-draw-color", "#8C6A1D")
+    expect(chart(page)).to_have_attribute("data-kind", "area")
     assert {name: chart(page).get_attribute(name) for name in before} == before
     assert stored(page) == {"updown": "red-up", "theme": "light"}
 

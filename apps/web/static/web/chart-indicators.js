@@ -365,7 +365,8 @@
         eventMarks: String(marks.length),
         eventTags: marks.map(mark => mark.extendData).join(','),
         eventDates: marks.map(mark => isoOf(mark.points[0].timestamp)).join(','),
-        chipsFrom: store.from || ''
+        chipsFrom: store.from || '',
+        paletteColors: chart.getIndicators().filter(i => PALETTE_TOKENS[i.name] && i.styles && i.styles.lines).map(i => i.name + ':' + i.styles.lines.map(l => l.color).join('/')).sort().join(',')
       };
     }
 

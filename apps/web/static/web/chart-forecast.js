@@ -53,7 +53,6 @@
     return values.map(v => (v === null ? null : closes[ref] * v / values[ref]));
   }
 
-
   function fanFigures(fan, base, origin, barSpace, toY) {
     const points = fanPoints(fan, 0, base);
     const xy = p => ({ x: origin.x + p.i * barSpace, y: toY(p.v) });

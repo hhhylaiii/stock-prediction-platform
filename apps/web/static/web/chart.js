@@ -146,6 +146,8 @@
       host.dataset.volumeColors = current.indicator.bars.map(b => b.upColor + ' ' + b.downColor).join('|');
       host.dataset.axisColor = current.xAxis.tickText.color;
       host.dataset.lineColors = current.indicator.lines.map(l => l.color).join(' ');
+      host.dataset.drawColor = current.overlay.line.color;
+      host.dataset.areaFill = [].concat(current.candle.area.backgroundColor).map(s => s.color || s).join(' ');
       host.dataset.candle = current.candle.type;
       host.dataset.axis = (chart.getYAxes({ paneId: 'candle_pane' })[0] || {}).name || '';
       host.dataset.firstClose = list.length ? String(Math.round(list[0].close * 1e4) / 1e4) : '';
