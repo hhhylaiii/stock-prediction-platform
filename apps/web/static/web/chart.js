@@ -5,7 +5,7 @@
   const MIN_SPACE = 1;
   const MAX_SPACE = 50;
   const RIGHT_GAP = 16;
-  const { PERIODS, KINDS, BASES, RANGES, CANDLE_TYPE, STYLES, AREA_FILL, esc, segHtml, infoHtml, updownStyles } = global.TwpChartTheme;
+  const { PERIODS, KINDS, BASES, RANGES, CANDLE_TYPE, CLEAR, styles, areaFill, esc, segHtml, infoHtml } = global.TwpChartTheme;
   const { isoOf, series, rangeStart } = global.TwpChartData;
   const IND = global.TwpChartInd;
   const VIEW = global.TwpForecastView;
@@ -55,11 +55,11 @@
 
     const chart = lib.init(host, {
       timezone: 'Asia/Taipei',
-      styles: STYLES,
+      styles: styles(),
       layout: { barSpaceLimit: { min: MIN_SPACE, max: MAX_SPACE } },
       formatter: { formatDate: p => p.type === 'xAxis' ? lib.utils.formatDate(p.dateTimeFormat, p.timestamp, p.template) : isoOf(p.timestamp) }
     });
-    chart.setStyles(updownStyles());
+    applyKind();
     chart.setOffsetRightDistance(RIGHT_GAP);
 
     IND.registerChips(lib);
@@ -140,11 +140,13 @@
       host.dataset.basis = opts.basis;
       host.dataset.kind = opts.kind;
       host.dataset.log = String(opts.log);
-      const styles = chart.getStyles();
-      host.dataset.upColor = styles.candle.bar.upColor;
-      host.dataset.downColor = styles.candle.bar.downColor;
-      host.dataset.volumeColors = styles.indicator.bars.map(b => b.upColor + ' ' + b.downColor).join('|');
-      host.dataset.candle = styles.candle.type;
+      const current = chart.getStyles();
+      host.dataset.upColor = current.candle.bar.upColor;
+      host.dataset.downColor = current.candle.bar.downColor;
+      host.dataset.volumeColors = current.indicator.bars.map(b => b.upColor + ' ' + b.downColor).join('|');
+      host.dataset.axisColor = current.xAxis.tickText.color;
+      host.dataset.lineColors = current.indicator.lines.map(l => l.color).join(' ');
+      host.dataset.candle = current.candle.type;
       host.dataset.axis = (chart.getYAxes({ paneId: 'candle_pane' })[0] || {}).name || '';
       host.dataset.firstClose = list.length ? String(Math.round(list[0].close * 1e4) / 1e4) : '';
       host.dataset.range = opts.range;
@@ -271,7 +273,7 @@
 
     function applyKind() {
       const area = opts.kind === 'area';
-      chart.setStyles({ candle: { type: CANDLE_TYPE[opts.kind], area: { backgroundColor: area ? AREA_FILL : 'rgba(0,0,0,0)' } } });
+      chart.setStyles({ candle: { type: CANDLE_TYPE[opts.kind], area: { backgroundColor: area ? areaFill() : CLEAR } } });
     }
 
     function fitRange(range) {
@@ -340,7 +342,7 @@
     chart.setDataLoader({ getBars: getBars });
     publish();
     fc.start();
-    const unwatchPrefs = global.TwpPrefs.onChange(() => { chart.setStyles(updownStyles()); publish(); });
+    const unwatchPrefs = global.TwpPrefs.onChange(() => { chart.setStyles(styles()); applyKind(); inds.restyle(); publish(); });
 
     return {
       show: () => chart.resize(),

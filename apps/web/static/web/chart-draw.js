@@ -10,7 +10,6 @@
   const MAX_HISTORY = 100;
   const BASES = { raw: '原始成交價', adjusted: '還原權息' };
   const DEFAULT_NOTE = '註記';
-  const ACCENT = '#D6B25E';
 
   const TOOLS = [
     { key: 'segment', label: '趨勢線', overlay: 'segment', points: 2 },
@@ -108,12 +107,12 @@
   const label = (x, y, text) => ({
     type: 'text', ignoreEvent: true,
     attrs: { x: x, y: y, text: text, align: 'center', baseline: 'bottom' },
-    styles: { color: '#1B1B1A', size: 12, backgroundColor: ACCENT, borderColor: ACCENT, borderRadius: 2, paddingLeft: 4, paddingRight: 4, paddingTop: 2, paddingBottom: 2 }
+    styles: { color: global.TwpPrefs.color('on-accent'), size: 12, backgroundColor: global.TwpPrefs.color('draw'), borderColor: global.TwpPrefs.color('draw'), borderRadius: 2, paddingLeft: 4, paddingRight: 4, paddingTop: 2, paddingBottom: 2 }
   });
 
   function rectFigures(coordinates) {
     if (coordinates.length < 2) return [];
-    return [{ type: 'rect', attrs: box(coordinates[0], coordinates[1]), styles: { style: 'stroke_fill', color: 'rgba(214,178,94,.12)', borderColor: ACCENT, borderSize: 1 } }];
+    return [{ type: 'rect', attrs: box(coordinates[0], coordinates[1]), styles: { style: 'stroke_fill', color: global.TwpPrefs.alpha('draw', 0.12), borderColor: global.TwpPrefs.color('draw'), borderSize: 1 } }];
   }
 
   function measureFigures(coordinates, points, barSpace) {

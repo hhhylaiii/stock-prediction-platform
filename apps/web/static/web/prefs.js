@@ -2,7 +2,7 @@
   'use strict';
 
   const KEY = 'twp-prefs';
-  const CHOICES = { updown: ['red-up', 'green-up'] };
+  const CHOICES = { updown: ['red-up', 'green-up'], theme: ['dark', 'light'] };
   const doc = global.document;
   const root = doc.documentElement;
   const listeners = [];

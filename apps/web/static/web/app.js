@@ -1008,14 +1008,14 @@
 
     host.innerHTML =
       '<svg viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="' + esc(s.name) + '過去 ' + n + ' 個交易日' + (candle ? 'K 線' : '收盤價') + '與成交量' + (fanAt ? '，與未來 ' + fan.h + ' 日的預測' : '') + '">' +
-      ticks.filter(v => v >= yMin && v <= yMax).map(v => '<line x1="' + padL + '" x2="' + (W - padR) + '" y1="' + f1(y(v)) + '" y2="' + f1(y(v)) + '" stroke="#2A2A28"></line><text x="' + (padL - 10) + '" y="' + f1(y(v) + 4) + '" text-anchor="end" fill="#8A887F" font-size="12">' + labelPrice(v) + '</text>').join('') +
-      '<line x1="' + padL + '" x2="' + (W - padR) + '" y1="' + f1(volTop) + '" y2="' + f1(volTop) + '" stroke="#2A2A28"></line>' +
-      '<text x="' + (padL - 10) + '" y="' + f1(volTop + 4) + '" text-anchor="end" fill="#8A887F" font-size="12">' + fmtInt(Math.round(maxVol)) + '</text>' +
-      '<text x="' + (padL - 10) + '" y="' + f1(volBase) + '" text-anchor="end" fill="#8A887F" font-size="12">張</text>' +
-      '<line x1="' + padL + '" x2="' + (W - padR) + '" y1="' + f1(volBase) + '" y2="' + f1(volBase) + '" stroke="#2A2A28"></line>' +
-      xl.map(t => '<text x="' + f1(x(t.i)) + '" y="' + (H - 12) + '" text-anchor="middle" fill="#8A887F" font-size="12">' + t.label + '</text>').join('') +
+      ticks.filter(v => v >= yMin && v <= yMax).map(v => '<line x1="' + padL + '" x2="' + (W - padR) + '" y1="' + f1(y(v)) + '" y2="' + f1(y(v)) + '" stroke="var(--svg-grid)"></line><text x="' + (padL - 10) + '" y="' + f1(y(v) + 4) + '" text-anchor="end" fill="var(--ink-3)" font-size="12">' + labelPrice(v) + '</text>').join('') +
+      '<line x1="' + padL + '" x2="' + (W - padR) + '" y1="' + f1(volTop) + '" y2="' + f1(volTop) + '" stroke="var(--svg-grid)"></line>' +
+      '<text x="' + (padL - 10) + '" y="' + f1(volTop + 4) + '" text-anchor="end" fill="var(--ink-3)" font-size="12">' + fmtInt(Math.round(maxVol)) + '</text>' +
+      '<text x="' + (padL - 10) + '" y="' + f1(volBase) + '" text-anchor="end" fill="var(--ink-3)" font-size="12">張</text>' +
+      '<line x1="' + padL + '" x2="' + (W - padR) + '" y1="' + f1(volBase) + '" y2="' + f1(volBase) + '" stroke="var(--svg-grid)"></line>' +
+      xl.map(t => '<text x="' + f1(x(t.i)) + '" y="' + (H - 12) + '" text-anchor="middle" fill="var(--ink-3)" font-size="12">' + t.label + '</text>').join('') +
       fanLayer + priceLayer + volLayer +
-      '<g class="hover" style="display:none"><line class="hx" y1="' + padT + '" y2="' + volBase + '" stroke="#6B6A64"></line><circle class="hc" r="4.5" stroke="#1B1B1A" stroke-width="2"></circle></g>' +
+      '<g class="hover" style="display:none"><line class="hx" y1="' + padT + '" y2="' + volBase + '" stroke="var(--ink-4)"></line><circle class="hc" r="4.5" stroke="var(--bg)" stroke-width="2"></circle></g>' +
       '<rect class="overlay" x="' + padL + '" y="' + padT + '" width="' + innerW + '" height="' + (volBase - padT) + '" fill="transparent"></rect></svg>' +
       '<div class="tip" style="display:none"><div class="t"></div><div class="b"></div></div>';
 
@@ -1032,7 +1032,7 @@
         tb.innerHTML = '<div>預測中位數 ' + fmtPrice(median) + '</div>' +
           (fanAt.top.length ? '<div class="muted">80% 區間 ' + fmtPrice(fanAt.bottom[t].v) + ' – ' + fmtPrice(fanAt.top[t].v) + '</div>' : '');
         hc.setAttribute('cy', y(median));
-        hc.setAttribute('fill', '#ECEAE4');
+        hc.setAttribute('fill', 'var(--ink)');
         hc.style.display = '';
       } else if (d.close === null) {
         tt.textContent = d.date.replace(/-/g, '/');
@@ -1047,7 +1047,7 @@
           ? '<div>開 ' + fmtPrice(d.open) + '　高 ' + fmtPrice(d.high) + '　低 ' + fmtPrice(d.low) + '　收 ' + fmtPrice(d.close) + '　<span style="color:' + colorOf(chg) + '">' + sgn(chg, 2) + '</span></div><div class="muted">' + volume + (ma5[idx] !== null ? '　5 日均 ' + fmtPrice(ma5[idx]) : '') + (ma20[idx] !== null ? '　20 日均 ' + fmtPrice(ma20[idx]) : '') + '</div>'
           : '<div>收盤 ' + fmtPrice(d.close) + '　<span style="color:' + colorOf(chg) + '">' + sgn(chg, 2) + '</span></div><div class="muted">' + volume + '</div>';
         hc.setAttribute('cy', y(d.close));
-        hc.setAttribute('fill', candle ? (d.close >= d.open ? 'var(--up)' : 'var(--down)') : '#ECEAE4');
+        hc.setAttribute('fill', candle ? (d.close >= d.open ? 'var(--up)' : 'var(--down)') : 'var(--ink)');
         hc.style.display = '';
       }
       hx.setAttribute('x1', px); hx.setAttribute('x2', px); hc.setAttribute('cx', px);
@@ -1170,10 +1170,10 @@
     const bar = (cls, i, v, dx) => !has(v) ? '' : '<rect class="' + cls + (rows[i].complete ? '' : ' partial') + '" x="' + f1(padL + i * gw + gw / 2 + dx) + '" y="' + f1(Math.min(y(v), y0)) + '" width="' + f1(Math.max(2, gw / 2 - 3)) + '" height="' + f1(Math.abs(y(v) - y0)) + '" rx="2" fill="' + (cls === 'bar-model' ? 'var(--model)' : 'var(--ink-4)') + '"' + (rows[i].complete ? '' : ' fill-opacity="0.35"') + '></rect>';
     host.innerHTML =
       '<svg viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="近 ' + rows.length + ' 個月每月 rank IC，' + esc(model) + ' 與 ' + esc(baseline) + ' 並列長條圖">' +
-      ticks.map(v => '<line x1="' + padL + '" x2="' + (W - padR) + '" y1="' + f1(y(v)) + '" y2="' + f1(y(v)) + '" stroke="' + (v === 0 ? '#4A4A46' : '#2A2A28') + '"></line><text x="' + (padL - 8) + '" y="' + f1(y(v) + 4) + '" text-anchor="end" fill="#8A887F" font-size="12">' + v.toFixed(2) + '</text>').join('') +
-      '<g class="hl" style="display:none"><rect y="' + padT + '" width="' + f1(gw) + '" height="' + innerH + '" fill="rgba(255,255,255,0.04)"></rect></g>' +
+      ticks.map(v => '<line x1="' + padL + '" x2="' + (W - padR) + '" y1="' + f1(y(v)) + '" y2="' + f1(y(v)) + '" stroke="' + (v === 0 ? 'var(--svg-zero)' : 'var(--svg-grid)') + '"></line><text x="' + (padL - 8) + '" y="' + f1(y(v) + 4) + '" text-anchor="end" fill="var(--ink-3)" font-size="12">' + v.toFixed(2) + '</text>').join('') +
+      '<g class="hl" style="display:none"><rect y="' + padT + '" width="' + f1(gw) + '" height="' + innerH + '" fill="var(--svg-hl)"></rect></g>' +
       rows.map((row, i) => bar('bar-model', i, row.model, -gw / 2 + 2) + bar('bar-baseline', i, row.baseline, 1)).join('') +
-      rows.map((row, i) => (i % 3 === 0 || i === rows.length - 1) ? '<text x="' + f1(padL + i * gw + gw / 2) + '" y="' + (H - 8) + '" text-anchor="middle" fill="#8A887F" font-size="12">' + esc(row.month.slice(2, 4) + '/' + row.month.slice(5)) + '</text>' : '').join('') +
+      rows.map((row, i) => (i % 3 === 0 || i === rows.length - 1) ? '<text x="' + f1(padL + i * gw + gw / 2) + '" y="' + (H - 8) + '" text-anchor="middle" fill="var(--ink-3)" font-size="12">' + esc(row.month.slice(2, 4) + '/' + row.month.slice(5)) + '</text>' : '').join('') +
       '<rect class="overlay" x="' + padL + '" y="' + padT + '" width="' + innerW + '" height="' + innerH + '" fill="transparent"></rect></svg>' +
       '<div class="tip" style="display:none;top:6px"><div class="t"></div><div class="b"></div></div>';
     const svg = host.querySelector('svg'), overlay = host.querySelector('.overlay'), hl = host.querySelector('.hl'), hlRect = hl.querySelector('rect');

@@ -53,19 +53,18 @@
     return values.map(v => (v === null ? null : closes[ref] * v / values[ref]));
   }
 
-  const FORECAST_COLOR = '#7FA6D6';
 
   function fanFigures(fan, base, origin, barSpace, toY) {
     const points = fanPoints(fan, 0, base);
     const xy = p => ({ x: origin.x + p.i * barSpace, y: toY(p.v) });
-    const band = points.top.length ? [{ type: 'polygon', ignoreEvent: true, attrs: { coordinates: points.top.map(xy).concat(points.bottom.map(xy).reverse()) }, styles: { style: 'fill', color: 'rgba(127,166,214,.16)' } }] : [];
-    return band.concat([{ type: 'line', ignoreEvent: true, attrs: { coordinates: points.median.map(xy) }, styles: { style: 'dashed', color: FORECAST_COLOR, size: 1.5, dashedValue: [4, 3] } }]);
+    const band = points.top.length ? [{ type: 'polygon', ignoreEvent: true, attrs: { coordinates: points.top.map(xy).concat(points.bottom.map(xy).reverse()) }, styles: { style: 'fill', color: global.TwpPrefs.alpha('model', 0.16) } }] : [];
+    return band.concat([{ type: 'line', ignoreEvent: true, attrs: { coordinates: points.median.map(xy) }, styles: { style: 'dashed', color: global.TwpPrefs.color('model'), size: 1.5, dashedValue: [4, 3] } }]);
   }
 
   const pastFigures = at => [{
     type: 'text', ignoreEvent: true,
     attrs: { x: at.x, y: at.y + 6, text: '預', align: 'center', baseline: 'top' },
-    styles: { color: '#1B1B1A', size: 11, backgroundColor: FORECAST_COLOR, borderColor: FORECAST_COLOR, borderRadius: 2, paddingLeft: 3, paddingRight: 3, paddingTop: 1, paddingBottom: 1 }
+    styles: { color: global.TwpPrefs.color('on-accent'), size: 11, backgroundColor: global.TwpPrefs.color('model'), borderColor: global.TwpPrefs.color('model'), borderRadius: 2, paddingLeft: 3, paddingRight: 3, paddingTop: 1, paddingBottom: 1 }
   }];
 
   const pct = v => (v > 0 ? '+' : '') + (v * 100).toFixed(2) + '%';

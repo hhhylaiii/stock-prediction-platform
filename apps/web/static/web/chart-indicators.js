@@ -1,7 +1,7 @@
 (function (global) {
   'use strict';
 
-  const { COLOR, LINE_COLORS, PALETTES, SUB_HEIGHT, SEPARATOR, lineStyle, esc, fmt } = global.TwpChartTheme;
+  const { LINE_TOKENS, PALETTE_TOKENS, SUB_HEIGHT, SEPARATOR, palette, lineStyle, color, alpha, cssColor, esc, fmt } = global.TwpChartTheme;
   const { isoOf } = global.TwpChartData;
   const CHIPS = global.TwpChips;
 
@@ -66,15 +66,15 @@
     registered = true;
     const signed = key => ({ data }) => {
       const v = data.current ? data.current[key] : undefined;
-      const color = v > 0 ? global.TwpPrefs.alpha('up', 0.7) : v < 0 ? global.TwpPrefs.alpha('down', 0.7) : COLOR.flat;
-      return { style: 'fill', color: color, borderColor: color };
+      const fill = v > 0 ? alpha('up', 0.7) : v < 0 ? alpha('down', 0.7) : color('ink-2');
+      return { style: 'fill', color: fill, borderColor: fill };
     };
     CHIPS.PANES.forEach(p => lib.registerIndicator({
       name: 'TWP_' + p.key,
       shortName: p.label,
       precision: p.unit === 'lot' ? 0 : 2,
       figures: p.figures.map(([key, label, type]) => type === 'bar'
-        ? { key: key, title: label + ': ', type: 'bar', baseValue: 0, styles: p.key === 'daytrade' ? () => ({ style: 'fill', color: COLOR.ink4, borderColor: COLOR.ink4 }) : signed(key) }
+        ? { key: key, title: label + ': ', type: 'bar', baseValue: 0, styles: p.key === 'daytrade' ? () => ({ style: 'fill', color: color('ink-4'), borderColor: color('ink-4') }) : signed(key) }
         : { key: key, title: label + ': ', type: 'line' }),
       calc: list => list.map(() => ({}))
     }));
@@ -88,7 +88,7 @@
         type: 'text',
         ignoreEvent: true,
         attrs: { x: coordinates[0].x, y: coordinates[0].y - 6, text: String(overlay.extendData || ''), align: 'center', baseline: 'bottom' },
-        styles: { color: '#1B1B1A', size: 11, backgroundColor: '#D6B25E', borderColor: '#D6B25E', borderRadius: 2, paddingLeft: 3, paddingRight: 3, paddingTop: 1, paddingBottom: 1 }
+        styles: { color: color('on-accent'), size: 11, backgroundColor: color('draw'), borderColor: color('draw'), borderRadius: 2, paddingLeft: 3, paddingRight: 3, paddingTop: 1, paddingBottom: 1 }
       }]
     });
   }
@@ -128,7 +128,7 @@
         const found = chart.getIndicators({ id: 'ind-' + d.name })[0];
         const row = found && found.result && found.result[i] ? found.result[i] : {};
         const parts = legendParts(d.name, ind.params[d.name], row, ind.j);
-        const colors = PALETTES[d.name] || LINE_COLORS;
+        const colors = (PALETTE_TOKENS[d.name] || LINE_TOKENS).map(cssColor);
         return '<span data-legend="' + d.name + '"><i>' + esc(d.label) + '</i>' + parts.map(([key, value], n) =>
           '<span data-key="' + esc(key) + '">' + esc(key) + ' <b style="color:' + colors[n % colors.length] + '">' + value + '</b></span>').join('') + '</span>';
       }).join('');
@@ -161,7 +161,7 @@
         const values = found && found.result && found.result[i] ? found.result[i] : {};
         const week = values.week ? '<span class="faint">集保 ' + esc(values.week.data_date) + '，' + esc(values.week.publish_date) + ' 公布</span>' : '';
         let line = 0;
-        const colorOf = type => type === 'bar' ? COLOR.ink2 : LINE_COLORS[(line++) % LINE_COLORS.length];
+        const colorOf = type => cssColor(type === 'bar' ? 'ink-2' : LINE_TOKENS[(line++) % LINE_TOKENS.length]);
         return '<span data-legend="chip-' + p.key + '"><i>' + esc(p.label) + '</i>' + p.figures.map(([key, label, type]) =>
           '<span data-key="' + esc(label) + '">' + esc(label) + ' <b style="color:' + colorOf(type) + '">' + chipText(p.unit, values[key]) + '</b></span>').join('') + week + '</span>';
       }).join('');
@@ -270,7 +270,7 @@
       const paneId = d.main ? 'candle_pane' : 'tech-' + d.name.toLowerCase();
       const create = { name: d.name, id: id, paneId: paneId, calcParams: ind.params[d.name].slice() };
       if (d.name === 'KDJ') create.figures = ind.j ? KDJ_FIGURES : KD_FIGURES;
-      if (PALETTES[d.name]) create.styles = { lines: PALETTES[d.name].map(lineStyle) };
+      if (PALETTE_TOKENS[d.name]) create.styles = { lines: palette(d.name).map(lineStyle) };
       if (exists) { chart.overrideIndicator(create); return; }
       chart.createIndicator(create, d.main);
       if (!d.main) chart.setPaneOptions({ id: paneId, height: SUB_HEIGHT, minHeight: SUB_HEIGHT });
@@ -290,6 +290,10 @@
       INDICATORS.forEach(applyIndicator);
       CHIPS.PANES.forEach(applyChip);
       fitPanes();
+    }
+
+    function restyle() {
+      INDICATORS.filter(d => ind.on[d.name] && PALETTE_TOKENS[d.name]).forEach(applyIndicator);
     }
 
     function resetAll() {
@@ -372,6 +376,7 @@
       drawEvents: drawEvents,
       ensureChips: ensureChips,
       applyAll: applyAll,
+      restyle: restyle,
       resetAll: resetAll,
       changed: changed,
       dataset: dataset

@@ -1,7 +1,7 @@
 (function (global) {
   'use strict';
 
-  const { COMPARE_COLOR, esc } = global.TwpChartTheme;
+  const { CLEAR, COMPARE_TOKEN, color, cssColor, esc } = global.TwpChartTheme;
   const FC = global.TwpForecast;
   const FAN_GROUP = 'twp-fan';
   const PAST_GROUP = 'twp-past';
@@ -25,9 +25,9 @@
       needDefaultPointFigure: false,
       createPointFigures: ({ coordinates }) => FC.pastFigures(coordinates[0])
     });
-    const hidden = () => ({ style: 'solid', color: 'rgba(0,0,0,0)', size: 0 });
+    const hidden = () => ({ style: 'solid', color: CLEAR, size: 0 });
     lib.registerIndicator({ name: 'TWP_FANRANGE', figures: [{ key: 'hi', type: 'line', styles: hidden }, { key: 'lo', type: 'line', styles: hidden }], calc: list => list.map(() => ({})) });
-    lib.registerIndicator({ name: 'TWP_COMPARE', precision: 2, figures: [{ key: 'cmp', title: '比較: ', type: 'line', styles: () => ({ style: 'solid', color: COMPARE_COLOR, size: 1.5 }) }], calc: list => list.map(() => ({})) });
+    lib.registerIndicator({ name: 'TWP_COMPARE', precision: 2, figures: [{ key: 'cmp', title: '比較: ', type: 'line', styles: () => ({ style: 'solid', color: color(COMPARE_TOKEN), size: 1.5 }) }], calc: list => list.map(() => ({})) });
   }
 
   function view(ctx) {
@@ -69,7 +69,7 @@
         const list = chart.getDataList();
         return list.length ? list[Math.max(0, chart.getVisibleRange().from)].date : null;
       },
-      snapshot: () => chart.getConvertPictureUrl(true, 'png', '#1B1B1A'),
+      snapshot: () => chart.getConvertPictureUrl(true, 'png', color('bg')),
       fan: fan => {
         chart.removeOverlay({ groupId: FAN_GROUP });
         const list = chart.getDataList();
@@ -114,7 +114,7 @@
       const value = cmp.result[i] ? cmp.result[i].cmp : undefined;
       const text = v => (typeof v === 'number' && base ? FC.pct(v / base.close - 1) : '—');
       return '<span data-legend="compare"><i>比較（自畫面第一根起）</i><span data-key="本股">本股 <b>' + text(list[i].close) + '</b></span>' +
-        '<span data-key="' + esc(comparing.name) + '">' + esc(comparing.name) + ' <b style="color:' + COMPARE_COLOR + '">' + text(value) + '</b></span></span>';
+        '<span data-key="' + esc(comparing.name) + '">' + esc(comparing.name) + ' <b style="color:' + cssColor(COMPARE_TOKEN) + '">' + text(value) + '</b></span></span>';
     }
 
     function dataset(list, range) {
