@@ -83,12 +83,17 @@ def test_a_year_without_history_or_days_is_refused() -> None:
 
 
 def test_the_rank_correlation_is_taken_day_by_day_through_2024_only() -> None:
-    dates = np.repeat(np.array(["2024-12-30", "2024-12-31"], dtype="datetime64[D]"), 31)
+    days = np.arange(np.datetime64("2024-12-01"), np.datetime64("2025-01-01"))
+    dates = np.repeat(days[-SETTLE_DAYS - 2 : -SETTLE_DAYS], 31)
     rising = np.arange(31.0)
     scores = np.concatenate([rising, rising])
     target = np.concatenate([rising, -rising])
     scores[3], target[-1] = np.nan, np.nan
 
-    assert rank_ic(dates, scores, target).tolist() == pytest.approx([1.0, -1.0])
+    assert rank_ic(days, dates, scores, target).tolist() == pytest.approx([1.0, -1.0])
+    with pytest.raises(ModelError, match="settled on prices after"):
+        rank_ic(days[:-1], dates, scores, target)
     with pytest.raises(ModelError, match="no day after 2024-12-31"):
-        rank_ic(np.full(62, np.datetime64("2025-01-02")), scores, target)
+        rank_ic(np.append(days, np.datetime64("2025-01-01")), dates, scores, target)
+    with pytest.raises(ModelError, match="no day after 2024-12-31"):
+        rank_ic(days, np.full(62, np.datetime64("2025-01-02")), scores, target)

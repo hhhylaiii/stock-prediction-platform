@@ -22,19 +22,18 @@ def last_training_day(days: Dates, first_scored: int) -> date:
     return chosen
 
 
-def _refuse_later(days: Dates) -> None:
-    if (days > np.datetime64(LAST_DAY)).any():
-        raise ModelError(f"evaluation reads no day after {LAST_DAY}, not {days.max()}")
+def _refuse_later(days: Dates, dates: Dates, target: Values) -> None:
+    """A target on one of the last SETTLE_DAYS days was settled on prices after them."""
+    seen = np.append(days, dates)
+    if (seen > np.datetime64(LAST_DAY)).any():
+        raise ModelError(f"evaluation reads no day after {LAST_DAY}, not {seen.max()}")
+    if np.isfinite(target[dates >= days[-SETTLE_DAYS:].min()]).any():
+        raise ModelError("a target was settled on prices after the given days")
 
 
 def yearly_scores(rows: Rows, days: Dates, years: Sequence[int]) -> Iterator[tuple[int, Values]]:
-    """Each year with the scores of its rows from a model fit on the settled rows before it.
-
-    A target on one of the last SETTLE_DAYS days was settled on prices after them, so it is refused.
-    """
-    _refuse_later(np.append(days, rows.dates))
-    if np.isfinite(rows.target[rows.dates >= days[-SETTLE_DAYS:].min()]).any():
-        raise ModelError("a target was settled on prices after the given days")
+    """Each year with the scores of its rows from a model fit on the settled rows before it."""
+    _refuse_later(days, rows.dates, rows.target)
     of_day = days.astype("datetime64[Y]").astype(int) + 1970
     of_row = rows.dates.astype("datetime64[Y]").astype(int) + 1970
     for year in years:
@@ -45,8 +44,8 @@ def yearly_scores(rows: Rows, days: Dates, years: Sequence[int]) -> Iterator[tup
         yield year, score(model, rows.features[of_row == year])
 
 
-def rank_ic(dates: Dates, scores: Values, target: Values) -> pd.Series:
-    """The platform's daily rank IC of score and target, on days through 2024 only."""
-    _refuse_later(dates)
+def rank_ic(days: Dates, dates: Dates, scores: Values, target: Values) -> pd.Series:
+    """The platform's daily rank IC, on targets settled within the given days up to 2024."""
+    _refuse_later(days, dates, target)
     frame = pd.DataFrame({DATE: dates, "score": scores, "target": target})
     return daily_rank_ic(frame, "score", "target")
