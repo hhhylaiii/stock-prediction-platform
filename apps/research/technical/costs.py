@@ -33,6 +33,7 @@ class Costs:
         return raw - self.ticks * tick_size(np.round(raw, places))
 
 
+GROSS = Costs("gross", 0.0, 0.0, ticks=0)
 FULL = Costs("full", BUY_COST, SELL_COST, ticks=0)
 DISCOUNTED = Costs(
     "discounted", FEE_SHARE * BUY_COST, FEE_SHARE * BUY_COST + (SELL_COST - BUY_COST), ticks=1

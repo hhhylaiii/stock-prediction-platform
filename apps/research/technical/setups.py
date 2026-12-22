@@ -28,6 +28,11 @@ def _change(closes: pd.DataFrame, days: int) -> pd.DataFrame:
     return closes / closes.shift(days) - 1
 
 
+def peer_masks(platform_pct: Grid) -> dict[str, Mask]:
+    """Each tag's days and stocks ranked high enough to carry it, whatever their bars look like."""
+    return {tag.name: platform_pct >= tag.platform_at for tag in TAGS}
+
+
 def tag_masks(close: Grid, volume: Grid, platform_pct: Grid) -> dict[str, Mask]:
     """Each tag's days and stocks from adjusted closes; a day without a bar has no volume."""
     closes = pd.DataFrame(carry(close))
@@ -40,6 +45,5 @@ def tag_masks(close: Grid, volume: Grid, platform_pct: Grid) -> dict[str, Mask]:
         PULLBACK: (average > average.shift(5)) & (closes > average) & (_change(closes, 3) < -0.05),
         VOLUME_SURGE: (volumes > 2 * usual) & (day > 0.02),
     }
-    return {
-        tag.name: shapes[tag.name].to_numpy() & (platform_pct >= tag.platform_at) for tag in TAGS
-    }
+    peers = peer_masks(platform_pct)
+    return {name: shape.to_numpy() & peers[name] for name, shape in shapes.items()}

@@ -11,7 +11,7 @@ import pandas as pd
 from apps.research.technical.book import Quotes, combined_score
 from apps.research.technical.features import atr14, filled_bars
 from apps.research.technical.pivots import Grid, Mask, Rows
-from apps.research.technical.setups import tag_masks
+from apps.research.technical.setups import peer_masks, tag_masks
 from apps.research.technical.study_data import (
     FIRST_YEAR,
     LIMIT_SLACK,
@@ -35,11 +35,15 @@ Matrix = npt.NDArray[np.float32]
 
 @dataclass(frozen=True)
 class RuleInputs:
-    """Grids from the first signal day on; platform percentiles are among the whole universe."""
+    """Grids from the first signal day on; peers are the stocks ranked high enough for each tag.
+
+    Platform percentiles are among the whole universe, not the pool.
+    """
 
     quotes: Quotes
     pool: Mask
     tags: dict[str, Mask]
+    peers: dict[str, Mask]
     index: pd.Series
 
 
@@ -111,4 +115,4 @@ def load_rule_inputs(folder: Path, end: date) -> RuleInputs:
         )
     levels = pd.Series(index_levels(index, days), index=days).iloc[first:]
     cut = {name: mask[first:] for name, mask in tags.items()}
-    return RuleInputs(quotes, pool[first:], cut, levels)
+    return RuleInputs(quotes, pool[first:], cut, peer_masks(platform[first:]), levels)

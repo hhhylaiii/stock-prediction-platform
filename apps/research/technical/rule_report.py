@@ -5,11 +5,11 @@ from dataclasses import dataclass
 import pandas as pd
 
 from apps.research.technical.book import Side, simulate
-from apps.research.technical.costs import LEDGERS
+from apps.research.technical.costs import GROSS, LEDGERS
 from apps.research.technical.position import Reason
 from apps.research.technical.rule_inputs import RuleInputs
 from apps.research.technical.summary import by_year, figures
-from apps.research.technical.tag_stats import LAST_EXIT, hold_returns, tag_stats
+from apps.research.technical.tag_stats import LAST_EXIT, hold_returns, tag_record
 
 
 @dataclass(frozen=True)
@@ -55,14 +55,16 @@ def summary(books: Books, inputs: RuleInputs) -> pd.DataFrame:
 
 
 def tag_report(inputs: RuleInputs) -> dict[str, object]:
-    """Every tag's five-day record under both cost ledgers, with the signal days it covers."""
+    """Every tag's five-day record, with the signal days it covers."""
     days = inputs.quotes.days
+    gross = hold_returns(inputs.quotes, GROSS)
+    net = {costs.name: hold_returns(inputs.quotes, costs) for costs in LEDGERS}
     return {
         "first_signal": days[0].isoformat(),
         "last_signal": days[-1 - LAST_EXIT].isoformat(),
         "priced_to": days[-1].isoformat(),
         "tags": {
-            costs.name: tag_stats(hold_returns(inputs.quotes, costs), inputs.pool, inputs.tags)
-            for costs in LEDGERS
+            name: tag_record(gross, net, inputs.pool, inputs.peers[name], tag)
+            for name, tag in inputs.tags.items()
         },
     }

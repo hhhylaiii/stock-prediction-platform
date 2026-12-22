@@ -15,16 +15,15 @@ from django.core.management.base import CommandError
 
 from apps.research.management.commands import technical_study
 from apps.research.technical.book import simulate
-from apps.research.technical.costs import DISCOUNTED, FULL, LEDGERS, Costs
+from apps.research.technical.costs import DISCOUNTED, FULL, GROSS, LEDGERS
 from apps.research.technical.rule_inputs import FILES, load_rule_inputs, settle_rows
-from apps.research.technical.setups import LONG_BLACK
+from apps.research.technical.setups import VOLUME_SURGE
 from apps.research.technical.study_data import CHECKSUMS, StudyDataError
 from apps.research.technical.summary import figures
-from apps.research.technical.tag_stats import LAST_EXIT, hold_returns, tag_stats
+from apps.research.technical.tag_stats import LAST_EXIT, hold_returns, tag_record
 from tests.research.technical_quotes import edited, halted, locked, quotes
 
 NAN = np.nan
-FREE = Costs("free", 0.0, 0.0, 0)
 DAYS = pd.bdate_range("2015-11-02", periods=120)
 FIRST = int(np.argmax(DAYS.year >= 2016))
 END = DAYS[-1].date()
@@ -35,7 +34,7 @@ SOURCE = {"commit": "c" * 40, "prereg": "p" * 40}
 def test_a_hold_runs_from_the_next_open_to_the_open_of_the_sixth_day() -> None:
     market = quotes(20)
     opens = edited(edited(market.opens, 3, 102.0), 8, 107.1)
-    returns = hold_returns(replace(market, opens=opens), FREE)
+    returns = hold_returns(replace(market, opens=opens), GROSS)
     assert returns[2, 0] == pytest.approx(0.05)
     assert returns[3, 0] == pytest.approx(0.0)
 
@@ -60,35 +59,48 @@ def test_a_sale_waits_for_the_next_day_it_can_trade() -> None:
     market = quotes(30)
     shut = replace(market, **locked(market, 6, 90.0))
     later = replace(shut, opens=edited(shut.opens, 7, 95.0))
-    assert hold_returns(later, FREE)[0, 0] == pytest.approx(-0.05)
+    assert hold_returns(later, GROSS)[0, 0] == pytest.approx(-0.05)
 
 
 def test_a_sale_that_never_trades_takes_the_last_close() -> None:
     market = quotes(30)
     fallen = replace(market, closes=edited(market.closes, 5, 80.0))
     gone = replace(fallen, **halted(fallen, slice(6, None)))
-    assert hold_returns(gone, FREE)[0, 0] == pytest.approx(-0.2)
+    assert hold_returns(gone, GROSS)[0, 0] == pytest.approx(-0.2)
 
 
 def test_holds_that_cannot_be_bought_or_finished_are_left_out() -> None:
     market = quotes(20)
     shut = replace(market, limit_up_open=edited(market.limit_up_open, 4, True))
-    found = np.isfinite(hold_returns(shut, FREE)[:, 0])
+    found = np.isfinite(hold_returns(shut, GROSS)[:, 0])
     assert np.flatnonzero(~found).tolist() == [3, *range(20 - LAST_EXIT, 20)]
 
 
-def test_tag_stats_count_wins_and_compare_each_day_with_the_pool() -> None:
-    returns = np.array([[0.10, -0.02, 0.01], [0.04, 0.02, NAN], [0.5, 0.5, 0.5]])
-    pool = np.array([[True, True, True], [True, True, True], [True, False, True]])
-    tag = np.array([[True, True, False], [True, False, True], [False, True, False]])
-    found = tag_stats(returns, pool, {"some": tag, "none": np.zeros_like(tag)})
-    assert found["some"] == {
+def test_a_tag_record_nets_the_costs_and_compares_gross_returns() -> None:
+    gross = np.array([[0.10, -0.02, 0.01, -0.05], [0.04, 0.02, NAN, 0.0], [0.5, 0.5, 0.5, 0.5]])
+    pool = np.array([[True] * 4, [True] * 4, [True, False, True, True]])
+    near = np.array([[True, True, True, False], [True, False, True, False], [True] * 4])
+    tag = np.array([[True, False, True, False]] * 2 + [[False, True, False, False]])
+    net = {"dear": gross - 0.05}
+    assert tag_record(gross, net, pool, near, tag) == {
         "trades": 3,
-        "win_rate": pytest.approx(200 / 3),
-        "mean": pytest.approx(4.0),
-        "excess": pytest.approx(100 * ((0.04 - 0.03) + (0.04 - 0.03)) / 2),
+        "days": 2,
+        "excess_pool": pytest.approx(100 * ((0.055 - 0.01) + (0.04 - 0.02)) / 2),
+        "excess_rank": pytest.approx(100 * ((0.055 - 0.03) + (0.04 - 0.04)) / 2),
+        "net": {"dear": {"win_rate": pytest.approx(100 / 3), "mean": pytest.approx(0.0)}},
     }
-    assert found["none"] == {"trades": 0, "win_rate": None, "mean": None, "excess": None}
+
+
+def test_a_tag_that_never_showed_has_no_figures() -> None:
+    gross = np.full((2, 2), 0.1)
+    every = np.full((2, 2), True)
+    assert tag_record(gross, {"dear": gross}, every, every, ~every) == {
+        "trades": 0,
+        "days": 0,
+        "excess_pool": None,
+        "excess_rank": None,
+        "net": {"dear": {"win_rate": None, "mean": None}},
+    }
 
 
 def test_a_delisted_stock_settles_the_day_after_its_first_day_off() -> None:
@@ -108,6 +120,7 @@ def folder(tmp_path: Path) -> Path:
     close = 50 * np.exp(np.cumsum(rng.normal(0, 0.03, shape), axis=0))
     close[90:, 2] = NAN
     close[:, 3] = NAN
+    volume = np.where(np.arange(len(DAYS)) % 7 == 3, 5000.0, 1000.0)[:, None]
     pool = np.isfinite(close) & (np.arange(len(DAYS))[:, None] >= 20)
     root = tmp_path / "round2"
     (root / "data").mkdir(parents=True)
@@ -118,7 +131,7 @@ def folder(tmp_path: Path) -> Path:
         adj_factor=np.where(np.isfinite(close), 1.0, NAN).astype(np.float32),
         limit_down=(close * 0.8).astype(np.float32),
         limit_up_open=np.zeros(shape, dtype=bool),
-        volume=np.full(shape, 1000.0, dtype=np.float32),
+        volume=np.broadcast_to(volume, shape).astype(np.float32),
         adj_open=close.astype(np.float32),
         adj_high=(close * 1.01).astype(np.float32),
         adj_low=(close * 0.99).astype(np.float32),
@@ -168,7 +181,8 @@ def test_inputs_start_on_the_first_signal_day_of_2016(folder: Path) -> None:
     assert inputs.index.iloc[0] == 100.0 + FIRST
     assert np.isfinite(inputs.quotes.atr[0, [0, 1, 2, 4]]).all()
     assert np.isfinite(inputs.quotes.score[:-1]).any(axis=1).all()
-    assert inputs.tags[LONG_BLACK].shape == inputs.pool.shape
+    assert inputs.tags[VOLUME_SURGE].shape == inputs.pool.shape
+    assert not (inputs.tags[VOLUME_SURGE] & ~inputs.peers[VOLUME_SURGE]).any()
 
 
 def test_the_stop_atr_is_ta_libs_on_the_whole_history(folder: Path) -> None:
@@ -215,8 +229,16 @@ def test_the_rules_mode_writes_both_ledgers_and_the_tag_figures(
     assert {key: report[key] for key in SOURCE} == SOURCE
     assert report["priced_to"] == END.isoformat()
     assert report["last_signal"] == DAYS[-1 - LAST_EXIT].date().isoformat()
-    assert set(report["tags"]) == {"full", "discounted"}
-    assert report["tags"]["full"][LONG_BLACK]["trades"] >= 0
+    surge = report["tags"][VOLUME_SURGE]
+    assert surge["trades"] >= surge["days"] > 0
+    assert surge["net"]["full"]["mean"] > surge["net"]["discounted"]["mean"]
+    assert surge == tag_record(
+        hold_returns(inputs.quotes, GROSS),
+        {costs.name: hold_returns(inputs.quotes, costs) for costs in LEDGERS},
+        inputs.pool,
+        inputs.peers[VOLUME_SURGE],
+        inputs.tags[VOLUME_SURGE],
+    )
 
 
 @pytest.mark.parametrize("end", ["2025-01-01", "2026-12-21"])

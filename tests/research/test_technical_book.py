@@ -16,17 +16,16 @@ from apps.research.technical.book import (
     simulate,
     step,
 )
-from apps.research.technical.costs import DISCOUNTED, FULL, LEDGERS, Costs
+from apps.research.technical.costs import DISCOUNTED, FULL, GROSS, LEDGERS, Costs
 from apps.research.technical.position import Reason
 from tests.research.technical_quotes import DAYS, edited, halted, locked, quotes
 
 NAN = np.nan
-FREE = Costs("free", 0.0, 0.0, 0)
 ENTRY = 1
 CHECK = ENTRY + 5
 
 
-def sales(market: Quotes, costs: Costs = FREE) -> list[tuple[int, str, float]]:
+def sales(market: Quotes, costs: Costs = GROSS) -> list[tuple[int, str, float]]:
     """Row, reason and raw price of every sale."""
     trades = simulate(market, 0, costs).trades
     sold = trades[trades["side"] == Side.SELL]
@@ -56,7 +55,7 @@ def test_an_entry_spends_a_tenth_and_pays_the_fee() -> None:
 def test_worth_follows_the_close() -> None:
     market = quotes(4)
     risen = replace(market, closes=edited(market.closes, (2, 0), 110.0))
-    worth = simulate(risen, 0, FREE).daily["worth"].tolist()
+    worth = simulate(risen, 0, GROSS).daily["worth"].tolist()
     assert worth == pytest.approx([1.0, 1.0, 1.01, 1.0])
 
 
@@ -68,7 +67,7 @@ def test_entries_are_sized_on_the_open_worth() -> None:
         highs=edited(market.highs, (2, 0), 121.0),
         score=edited(market.score, (1, 1), 0.9),
     )
-    trades = simulate(later, 0, FREE).trades
+    trades = simulate(later, 0, GROSS).trades
     assert trades["stock"].tolist() == ["1000", "1001"]
     assert trades["amount"].tolist() == pytest.approx([0.1, 0.102])
 
@@ -111,7 +110,7 @@ def test_a_day_without_any_score_puts_the_check_off_and_keeps_the_cycle() -> Non
 def test_without_scores_nothing_is_bought_but_the_cap_still_sells() -> None:
     score = np.ones((40, 1))
     score[1:] = NAN
-    trades = simulate(quotes(score=score), 0, FREE).trades
+    trades = simulate(quotes(score=score), 0, GROSS).trades
     assert trades["side"].tolist() == [Side.BUY, Side.SELL]
     assert trades["reason"].iloc[1] == Reason.CAP
 
@@ -152,10 +151,10 @@ def test_stop_money_only_buys_the_next_day() -> None:
     market = quotes(12, names)
     given = Ledger(0.0, {f"{1000 + k}": Held(DAYS[1], 0.1, 94.0, 0.1) for k in range(SLOTS)})
     fallen = replace(market, lows=edited(market.lows, (3, 0), 90.0))
-    after, trades = step(fallen, 3, given, FREE)
+    after, trades = step(fallen, 3, given, GROSS)
     assert [trade.side for trade in trades] == [Side.SELL]
     assert after.cash == pytest.approx(0.094)
-    _, following = step(fallen, 4, after, FREE)
+    _, following = step(fallen, 4, after, GROSS)
     assert [trade.side for trade in following] == [Side.BUY]
 
 
@@ -177,7 +176,7 @@ def test_a_passed_check_on_a_closed_day_keeps_the_stock(shut: str) -> None:
 def test_a_locked_day_under_the_stop_sells_at_the_next_open_it_can() -> None:
     market = once(quotes())
     down = replace(market, **locked(market, slice(3, 5), 90.0))
-    book = simulate(down, 0, FREE)
+    book = simulate(down, 0, GROSS)
     sold = book.trades.iloc[-1]
     assert (sold["day"], sold["reason"], sold["price"]) == (DAYS[5], Reason.STOP, 100.0)
     assert sold["waited"] == 2
@@ -187,7 +186,7 @@ def test_a_halt_does_not_judge_the_stop_and_stands_at_the_last_close() -> None:
     market = once(quotes())
     risen = replace(market, closes=edited(market.closes, 2, 110.0))
     paused = replace(risen, **halted(risen, slice(3, 5)))
-    book = simulate(paused, 0, FREE)
+    book = simulate(paused, 0, GROSS)
     assert book.daily["worth"].iloc[2:5].tolist() == pytest.approx([1.01] * 3)
     assert sales(paused) == [(ENTRY + 20, "cap", 100.0)]
 
@@ -226,7 +225,7 @@ def test_a_halted_holding_counts_at_its_last_close_when_sizing() -> None:
     market = quotes(4, 2, score=np.array([[1.0, NAN], [NAN, 1.0], [NAN, NAN], [NAN, NAN]]))
     risen = replace(market, closes=edited(market.closes, (1, 0), 110.0))
     paused = replace(risen, **halted(risen, (2, 0)))
-    assert simulate(paused, 0, FREE).trades["amount"].tolist() == pytest.approx([0.1, 0.101])
+    assert simulate(paused, 0, GROSS).trades["amount"].tolist() == pytest.approx([0.1, 0.101])
 
 
 def test_ties_go_to_the_lower_stock_id() -> None:
@@ -255,7 +254,7 @@ def test_no_more_than_ten_slots() -> None:
 def test_the_last_cash_is_spent_and_then_nothing_is_bought() -> None:
     market = quotes(names=3)
     given = Ledger(0.05, {"1000": Held(DAYS[0], 0.95, 50.0, 0.95)})
-    after, trades = step(market, 1, given, FREE)
+    after, trades = step(market, 1, given, GROSS)
     assert [trade.stock for trade in trades] == ["1001"]
     assert trades[0].amount == pytest.approx(0.05)
     assert after.cash == 0.0
@@ -341,7 +340,7 @@ def test_an_ex_dividend_fall_alone_does_not_stop() -> None:
 
 def test_a_missing_atr_is_refused() -> None:
     with pytest.raises(ValueError, match=f"1000 has no ATR on {DAYS[0]}"):
-        simulate(quotes(atr=np.full((40, 1), NAN)), 0, FREE)
+        simulate(quotes(atr=np.full((40, 1), NAN)), 0, GROSS)
 
 
 def test_the_combined_score_ranks_each_model_among_its_own_scores() -> None:
