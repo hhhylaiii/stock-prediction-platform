@@ -1,5 +1,5 @@
 from dataclasses import replace
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 
 import numpy as np
@@ -7,6 +7,7 @@ import pytest
 from django.conf import settings
 from django.db import IntegrityError, transaction
 
+from apps.market.calendar import TradingDays
 from apps.research.models import ModelObjective, ModelRun, ModelStatus, TechnicalModel
 from apps.research.runs import RunError, drop_run
 from apps.research.technical import store
@@ -16,6 +17,11 @@ from apps.research.technical.store import SwapRefusedError, freeze, load, model_
 
 LISTINGS = 60
 AS_OF = date(2015, 11, 1)
+DAYS = TradingDays(
+    [date(2015, 1, 1) + timedelta(days=day) for day in range(365)],
+    date(2015, 1, 1),
+    date(2015, 12, 31),
+)
 FIRST = date(2015, 11, 2)
 
 
@@ -51,16 +57,29 @@ def model_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 @pytest.mark.django_db(transaction=True)
 def test_a_frozen_model_scores_the_same_after_a_reload(model_dir: Path) -> None:
     found = rows()
-    row = freeze(found, last_day(found), AS_OF, FIRST)
+    row = freeze(found, last_day(found), AS_OF, FIRST, DAYS)
 
     loaded = load(TechnicalModel.objects.get())
 
     assert (row.run_id, row.path) == ("technical-2015-11-01", "technical/technical-2015-11-01.txt")
-    assert (row.train_start, row.train_end) == (date(2015, 1, 5), date(2015, 10, 31))
-    assert row.rows == len(found.dates)
+    assert (row.train_start, row.train_end) == (date(2015, 1, 5), date(2015, 10, 21))
+    assert row.rows == len(found.dates) - 10 * LISTINGS
     assert row.recipe["features"] == list(FEATURES)
     assert np.isfinite(score(loaded, found.features)).all()
     assert [path.name for path in (model_dir / "technical").iterdir()] == [f"{row.run_id}.txt"]
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_target_not_settled_by_the_training_day_is_never_fit() -> None:
+    found = rows()
+    later = found.dates > np.datetime64("2015-10-21")
+    target = np.where(later, 1 - found.target, found.target)
+
+    row = freeze(found, last_day(found), AS_OF, FIRST, DAYS)
+    TechnicalModel.objects.all().delete()
+    again = freeze(replace(found, target=target), last_day(found), AS_OF, FIRST, DAYS)
+
+    assert again.sha256 == row.sha256
 
 
 @pytest.mark.django_db(transaction=True)
@@ -80,7 +99,7 @@ def test_the_swap_leaves_model_run_as_it_was() -> None:
     )
     before = list(ModelRun.objects.order_by("run_id").values())
 
-    freeze(rows(), last_day(rows()), AS_OF, FIRST)
+    freeze(rows(), last_day(rows()), AS_OF, FIRST, DAYS)
 
     assert list(ModelRun.objects.order_by("run_id").values()) == before
 
@@ -88,13 +107,13 @@ def test_the_swap_leaves_model_run_as_it_was() -> None:
 @pytest.mark.django_db(transaction=True)
 def test_a_refused_swap_leaves_no_row_and_no_file(model_dir: Path) -> None:
     found = rows()
-    freeze(found, last_day(found), AS_OF, FIRST)
-    fewer = found.training(date(2015, 10, 30))
+    freeze(found, last_day(found), AS_OF, FIRST, DAYS)
+    fewer = found.training(date(2015, 10, 20))
 
     with pytest.raises(SwapRefusedError, match="fewer than the last"):
-        freeze(fewer, last_day(found), date(2015, 12, 1), date(2015, 12, 2))
+        freeze(fewer, last_day(found), date(2015, 12, 1), date(2015, 12, 2), DAYS)
     with pytest.raises(SwapRefusedError, match="no settled training row"):
-        freeze(last_day(found), last_day(found), date(2015, 12, 1), date(2015, 12, 2))
+        freeze(last_day(found), last_day(found), date(2015, 12, 1), date(2015, 12, 2), DAYS)
 
     assert TechnicalModel.objects.count() == 1
     assert len(list((model_dir / "technical").iterdir())) == 1
@@ -103,11 +122,11 @@ def test_a_refused_swap_leaves_no_row_and_no_file(model_dir: Path) -> None:
 @pytest.mark.django_db(transaction=True)
 def test_a_second_freeze_of_the_same_day_keeps_the_first_file(model_dir: Path) -> None:
     found = rows()
-    row = freeze(found, last_day(found), AS_OF, FIRST)
+    row = freeze(found, last_day(found), AS_OF, FIRST, DAYS)
     kept = (model_dir / row.path).read_bytes()
 
     with pytest.raises(IntegrityError):
-        freeze(replace(found, target=1 - found.target), last_day(found), AS_OF, FIRST)
+        freeze(replace(found, target=1 - found.target), last_day(found), AS_OF, FIRST, DAYS)
 
     assert (model_dir / row.path).read_bytes() == kept
     assert len(list((model_dir / "technical").iterdir())) == 1
@@ -116,7 +135,7 @@ def test_a_second_freeze_of_the_same_day_keeps_the_first_file(model_dir: Path) -
 @pytest.mark.django_db(transaction=True)
 def test_a_changed_or_missing_file_is_refused(model_dir: Path) -> None:
     found = rows()
-    row = freeze(found, last_day(found), AS_OF, FIRST)
+    row = freeze(found, last_day(found), AS_OF, FIRST, DAYS)
     path = model_dir / row.path
 
     path.write_bytes(path.read_bytes() + b"x")

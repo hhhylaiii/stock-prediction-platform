@@ -88,22 +88,19 @@ def test_buying_needs_a_trade_and_an_open_under_the_limit_on_the_next_day() -> N
     assert buyable_next(traded, limit_up)[:, 0].tolist() == [False, True, False, True, False]
 
 
-def test_percentiles_rank_only_the_listings_that_could_be_bought() -> None:
-    returns = np.array([[0.01, 0.05, 0.03, 0.09, 0.02]])
-    pool = np.array([[True, True, True, False, True]])
-    buyable = np.array([[True, True, True, True, False]])
+def test_percentiles_rank_each_day_among_the_listings_that_could_be_bought() -> None:
+    dates = np.array(["2015-01-05"] * 4 + ["2015-01-06"] * 2, dtype="datetime64[D]")
+    returns = np.array([0.01, 0.05, 0.03, math.nan, 0.09, 0.02])
 
-    ranked = target_percentiles(returns, pool, buyable)[0]
+    ranked = target_percentiles(dates, returns)
 
-    assert ranked[:3].tolist() == pytest.approx([1 / 3, 1.0, 2 / 3])
-    assert np.isnan(ranked[3:]).all()
+    assert ranked[[0, 1, 2, 4, 5]].tolist() == pytest.approx([1 / 3, 1.0, 2 / 3, 1.0, 0.5])
+    assert math.isnan(ranked[3])
 
 
 def test_equal_returns_share_their_average_percentile() -> None:
-    returns = np.array([[0.02, 0.02, 0.01, math.nan]])
-    everyone = np.ones(returns.shape, dtype=bool)
+    dates = np.full(3, np.datetime64("2015-01-05"))
 
-    ranked = target_percentiles(returns, everyone, everyone)[0]
+    ranked = target_percentiles(dates, np.array([0.02, 0.02, 0.01]))
 
-    assert ranked[:3].tolist() == pytest.approx([2.5 / 3, 2.5 / 3, 1 / 3])
-    assert math.isnan(ranked[3])
+    assert ranked.tolist() == pytest.approx([2.5 / 3, 2.5 / 3, 1 / 3])

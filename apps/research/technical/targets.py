@@ -1,4 +1,4 @@
-"""The technical model's target (technical/prereg.md §2.2) on day-by-listing grids."""
+"""The technical model's target (technical/prereg.md §2.2); grids are day by listing."""
 
 import numpy as np
 import numpy.typing as npt
@@ -7,6 +7,7 @@ import pandas as pd
 from apps.research.technical.features import Values
 
 Mask = npt.NDArray[np.bool_]
+Dates = npt.NDArray[np.datetime64]
 
 ENTRY_DAYS = 1
 EXIT_DAYS = 6
@@ -42,8 +43,7 @@ def buyable_next(traded: Mask, limit_up_open: Mask) -> Mask:
     return result
 
 
-def target_percentiles(returns: Values, pool: Mask, buyable: Mask) -> Values:
-    """Each day's percentile of the return among the pool's buyable listings, NaN elsewhere."""
-    ranked = pd.DataFrame(np.where(pool & buyable, returns, np.nan)).rank(axis=1, pct=True)
-    percentiles: Values = ranked.to_numpy(dtype="float64")
-    return percentiles
+def target_percentiles(dates: Dates, returns: Values) -> Values:
+    """Each return's percentile among its day's; rows that could not be bought are NaN."""
+    ranked = pd.Series(returns).groupby(dates).rank(pct=True)
+    return np.asarray(ranked, dtype="float64")

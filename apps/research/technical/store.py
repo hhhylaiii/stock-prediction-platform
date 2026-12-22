@@ -12,6 +12,7 @@ import talib
 from django.conf import settings
 from django.db import transaction
 
+from apps.market.calendar import TradingDays
 from apps.research.models import TechnicalModel
 from apps.research.runs import TECHNICAL_MODELS, lib_versions
 from apps.research.technical.features import FEATURES
@@ -24,6 +25,7 @@ from apps.research.technical.model import (
     score,
     swap_failures,
 )
+from apps.research.technical.targets import SETTLE_DAYS
 
 SUFFIX = ".txt"
 
@@ -62,12 +64,14 @@ def _beside(path: Path, data: bytes) -> Path:
     return Path(temporary)
 
 
-def freeze(rows: Rows, latest: Rows, as_of: date, first_signal: date) -> TechnicalModel:
-    """Fit on the settled rows and keep the model, unless a mechanical check holds the swap.
+def freeze(
+    rows: Rows, latest: Rows, as_of: date, first_signal: date, calendar: TradingDays
+) -> TechnicalModel:
+    """Fit on the rows settled by as_of and keep the model, unless a mechanical check holds it.
 
     `latest` is the whole pool of the latest signal day. The caller holds the research lock.
     """
-    training = rows.training(as_of)
+    training = rows.training(calendar.shift(as_of, -SETTLE_DAYS))
     if not len(training.dates):
         raise SwapRefusedError("no settled training row")
     previous = TechnicalModel.objects.order_by("-first_signal").first()
