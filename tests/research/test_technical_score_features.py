@@ -179,6 +179,14 @@ def test_ranges_and_levels_follow_their_definitions() -> None:
     assert value(columns, "dres") == pytest.approx(resistance[-1] / close[-1] - 1)
 
 
+def test_the_body_of_a_falling_day_is_negative() -> None:
+    columns = raw()
+    open_, high, low, close, _ = (column[-1] for column in columns)
+    columns[0][-1], columns[3][-1] = max(open_, close), min(open_, close)
+
+    assert value(columns, "body") == pytest.approx(-abs(close - open_) / (high - low))
+
+
 def test_volume_features_follow_their_definitions() -> None:
     columns = raw()
     bars = filled_bars(*columns)
