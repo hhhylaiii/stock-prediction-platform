@@ -950,6 +950,7 @@ dependencies = [
     { name = "pyarrow" },
     { name = "requests" },
     { name = "scikit-learn" },
+    { name = "ta-lib" },
     { name = "whitenoise" },
 ]
 
@@ -988,6 +989,7 @@ requires-dist = [
     { name = "pyarrow", specifier = ">=17" },
     { name = "requests", specifier = ">=2.32" },
     { name = "scikit-learn", specifier = ">=1.5" },
+    { name = "ta-lib", specifier = "==0.8.4" },
     { name = "whitenoise", specifier = ">=6.7" },
 ]
 
@@ -1011,6 +1013,26 @@ dev = [
 research = [
     { name = "xgboost", marker = "sys_platform == 'darwin'", specifier = ">=3" },
     { name = "xgboost-cpu", marker = "sys_platform != 'darwin'", specifier = ">=3" },
+]
+
+[[package]]
+name = "ta-lib"
+version = "0.8.4"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "numpy" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/6b/7a/4338860b0bc9f8eff7eb280d34d9f678ba40c3fe841f04e8288a1953166b/ta_lib-0.8.4.tar.gz", hash = "sha256:9278b35d1844307e9e89924565a871c618f6269eb2aa8ebf69b29bf33dc5376f", size = 1840089, upload-time = "2026-12-05T04:22:51.139Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/ca/6a/a393d3b82235fa22a1d809f268e6ebbc264ad7e7112d753f4a95ed378d40/ta_lib-0.8.4-cp312-cp312-macosx_10_13_x86_64.whl", hash = "sha256:44d055e8d9d9dd4c2b51bf7c2a15af20e7997b0448544c675293f2d3386a607e", size = 4720360, upload-time = "2026-12-05T04:20:54.342Z" },
+    { url = "https://files.pythonhosted.org/packages/2b/9a/faf55ac4d9d0d247f7ee396f9badc264af220dc2f71e7a1cacd28aba934b/ta_lib-0.8.4-cp312-cp312-macosx_11_0_arm64.whl", hash = "sha256:177d9cc6791419609c1894e6f9c8cb93b7a6fefbeec9a466e35e38ee30dba2a1", size = 4488682, upload-time = "2026-12-05T04:20:56.052Z" },
+    { url = "https://files.pythonhosted.org/packages/98/d4/8932d3bea1be42a8030a3394f7a2c517a26a2a7e516431d1d3068cd0c57a/ta_lib-0.8.4-cp312-cp312-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:b4b0e806bf66fdf6a0ec640d69640c733cacbda9357a34df7896e8233564675f", size = 4757096, upload-time = "2026-12-05T04:20:57.724Z" },
+    { url = "https://files.pythonhosted.org/packages/3c/00/ec6352ef38758c9ad154e487c47d3bbf5d71370b89ca5fcf89d6cd03fcba/ta_lib-0.8.4-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:015f8ae7de178bae154f40f28da9675edb20affd55e680f667da6ea3c5aca620", size = 5565966, upload-time = "2026-12-05T04:20:59.503Z" },
+    { url = "https://files.pythonhosted.org/packages/95/44/0ee3c7db64592193c6717f69cab6b7fd45f7318b3cdae09ddc95142d3d01/ta_lib-0.8.4-cp312-cp312-musllinux_1_2_aarch64.whl", hash = "sha256:0ee48e26519789c7eadc817fa178d8c30ae5f613d3e0b350dcaa93a63425072c", size = 4820801, upload-time = "2026-12-05T04:21:01.925Z" },
+    { url = "https://files.pythonhosted.org/packages/ba/5e/b18f3663df817a94f81505e7faee1d1e8e5941fe1b191d9177de4fa229f7/ta_lib-0.8.4-cp312-cp312-musllinux_1_2_x86_64.whl", hash = "sha256:fd8aca47a77a690eb1e01d2be2a63c801e6e78a18f90da4c3a256ac8ef208fc1", size = 5173665, upload-time = "2026-12-05T04:21:03.695Z" },
+    { url = "https://files.pythonhosted.org/packages/1e/c3/fb9040c4cfe937474e560279c1235d481ca1afd9940bb8d84ff4d57146a8/ta_lib-0.8.4-cp312-cp312-win32.whl", hash = "sha256:73771c8f16d84836614ee7e6322e5d87cf9033869fc6a10b1842ffa8956e0718", size = 3709115, upload-time = "2026-12-05T04:21:08.892Z" },
+    { url = "https://files.pythonhosted.org/packages/16/ca/38b9644a7bd9e79579d3887e414826b595baad05ba3a2ca723199e99c8b6/ta_lib-0.8.4-cp312-cp312-win_amd64.whl", hash = "sha256:230779df9d761ac946706c6595466547e66efca8359af6986f628cf66e4dbb62", size = 4381583, upload-time = "2026-12-05T04:21:05.295Z" },
+    { url = "https://files.pythonhosted.org/packages/ba/7d/53b81cc6a2a0cb4a244fe2faae14f2946b95e48ae87c6770e7a7fee822d9/ta_lib-0.8.4-cp312-cp312-win_arm64.whl", hash = "sha256:4885b670bed5a51cbe0cfa1faba62f27e455b1ae8ce367d0f4dcb1b54870210e", size = 3679947, upload-time = "2026-12-05T04:21:07.052Z" },
 ]
 
 [[package]]
