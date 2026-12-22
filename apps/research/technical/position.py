@@ -9,6 +9,7 @@ CHECK_EVERY = 5
 CAP = 20
 KEEP_AT = 0.90
 STOP_ATRS = 3.0
+TARGET_ATRS = 6.0
 
 
 class Reason(StrEnum):
@@ -35,6 +36,11 @@ class Outcome:
 
 def stop_price(entry: float, atr: float) -> float:
     return entry - STOP_ATRS * atr
+
+
+def target_price(entry: float, atr: float) -> float:
+    """A line on the chart; nothing is ever sold at it."""
+    return entry + TARGET_ATRS * atr
 
 
 def open_order(age: int, checking: bool, pct: float) -> Reason | None:
