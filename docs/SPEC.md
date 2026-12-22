@@ -37,7 +37,7 @@ Oct 29, 2026 · @Owen Lai
 
 ## 2. 系統架構與技術選型
 
-系統分三層：資料層（ETL 與 PostgreSQL）、研究層（特徵、訓練、回測，獨立於 Web 執行）、服務層（Django API 與頁面）。研究層只讀資料庫、只寫研究層自己的表（`feature_daily`、`label_daily`、`model_run`、`prediction`、`prediction_contrib`、`model_monitor`、`backtest_metric`、`holdout_run`、`holdout_release`，影子紀錄的 `holding_book_day`、`holding_book_action`、`shadow_artifact`、`shadow_score`，技術面短線清單的 `technical_signal`、`technical_trade`），另把模型輸出檢查與告警寫進 `data_quality_log`（check 名稱以 `output_`、`monitor_`、`model_`、`research_` 開頭，severity 最高 warning）；Web 永遠不直接呼叫外部資料 API。
+系統分三層：資料層（ETL 與 PostgreSQL）、研究層（特徵、訓練、回測，獨立於 Web 執行）、服務層（Django API 與頁面）。研究層只讀資料庫、只寫研究層自己的表（`feature_daily`、`label_daily`、`model_run`、`prediction`、`prediction_contrib`、`model_monitor`、`backtest_metric`、`holdout_run`、`holdout_release`，影子紀錄的 `holding_book_day`、`holding_book_action`、`shadow_artifact`、`shadow_score`，技術面短線清單的 `technical_signal`、`technical_trade`、`technical_book_day`、`technical_model`），另把模型輸出檢查與告警寫進 `data_quality_log`（check 名稱以 `output_`、`monitor_`、`model_`、`research_` 開頭，severity 最高 warning）；Web 永遠不直接呼叫外部資料 API。
 
 報酬換算成價格的工作放在服務層：每檔股票用自己當日的收盤價計算預測價與價格區間，模型層只輸出報酬、分位數、波動率與機率，不輸出價格。
 
@@ -173,7 +173,7 @@ Oct 29, 2026 · @Owen Lai
 | 23:00 | 個股層級特徵重算最近 60 個交易日、label 重算最近 81 個交易日（第 6 節處理步驟 6）；還原因子改寫了歷史時，受影響日在這 60 個交易日內的由這兩步涵蓋，更早的告警、手動重建；這一步出錯只告警，不擋當天 | 研究層 | 每交易日，研究閘門通過後（見資料品質檢查） |
 | 05:30（t+1） | 美股、費半、TSM ADR 的美國 t 日收盤，匯率的倫敦 t−1 日收盤（倫敦 t 日的收盤在台北 t+1 07:00 後才收完）；抓不到不寫補值列，由特徵端 asof 沿用前一個收盤，並寫 data\_quality\_log | yfinance | 每交易日 |
 | 06:00（t+1） | 等 05:30 的美股收盤寫完，依序重算特徵（補上美股、匯率）、檢查線上特徵覆蓋率（規則見「資料品質檢查」）、產出預測、模型監控，前一步成功才跑下一步。23:00 沒跑成時補上它的兩步：先算 81 天 label，監控之後再算 60 天特徵，還原因子改寫照 23:00 處理；其他早上只算 D 的特徵，還沒處理的還原因子改寫，受影響日在最近 60 個交易日內的在最後從受影響日起重建，更早的告警。監控與換模之後記持有規則的影子帳本（規則與候選模型見 `docs/reports/phase4/holding-shadow-prereg.md`）：先記讀線上分數的帳本；候選模型凍結之後，再一個候選接一個候選，先打它的影子分數（寫 `shadow_score`，不寫 `prediction`）、再記它的帳本。只記錄、不影響預測與服務，出錯或逾時只記警示。這一步出錯只告警，不擋當天。之後產出技術面短線清單並記它的影子帳本（規則見 `docs/reports/technical/prereg.md`），同樣只記錄、出錯只告警 | 研究層 | 每交易日，開盤前 |
-| 每月重訓 | 每月前 5 個交易日裡，第一條在 06:00 到 09:00 之間跑完的早上 chain（含缺美股收盤而記 warning 的）之後，每個設計已凍結的類別（`production.DESIGNS` 的 `research_run_key` 有值）訓 N 與 N′（訓練到 D），可用記憶體低於設定 `RESEARCH_RETRAIN_MIN_FREE`（程式預設 50%，正式環境設 70%）就延後，到 09:00 仍不足就當天記 warning 並告警、留給之後的早上；下一個早上的 chain 在監控之後換模（第 7 節的門檻，沒過就告警）；前 5 個交易日都沒排成時，之後第一條跑完的早上告警。影子候選模型手動第一次凍結之後，跟著所屬 slot 的上線 run：換模之後，每一步都完成的早上 chain 收尾時，用寫死的配方在新 run 的摺上重訓並凍結（和重訓一樣只在 06:00 到 09:00 之間開始、只用單一 worker；可用記憶體低於 70% 就記警示，等下一條這樣的早上） | 研究層 | 每月 |
+| 每月重訓 | 每月前 5 個交易日裡，第一條在 06:00 到 09:00 之間跑完的早上 chain（含缺美股收盤而記 warning 的）之後，每個設計已凍結的類別（`production.DESIGNS` 的 `research_run_key` 有值）訓 N 與 N′（訓練到 D），可用記憶體低於設定 `RESEARCH_RETRAIN_MIN_FREE`（程式預設 50%，正式環境設 70%）就延後，到 09:00 仍不足就當天記 warning 並告警、留給之後的早上；下一個早上的 chain 在監控之後換模（第 7 節的門檻，沒過就告警）；前 5 個交易日都沒排成時，之後第一條跑完的早上告警。影子候選模型手動第一次凍結之後，跟著所屬 slot 的上線 run：換模之後，每一步都完成的早上 chain 收尾時，用寫死的配方在新 run 的摺上重訓並凍結（和重訓一樣只在 06:00 到 09:00 之間開始、只用單一 worker；可用記憶體低於 70% 就記警示，等下一條這樣的早上）。技術面短線模型也在每月重訓時用固定配方重訓，只過機械檢查就換上，不看績效（規則見 `docs/reports/technical/prereg.md` 第 2 節） | 研究層 | 每月 |
 | 週六 10:00 | 股權分散表 | 集保 | 每週 |
 | 每月 15 日 10:00 | 景氣燈號；M 月的資料在 M+2 月 15 日寫入，以那天為 announce\_date（國發會約每月 27 日發布上月，年假會延後） | data.gov.tw | 每月 |
 | 每月 1 日 | 出口、匯率利率（尚未實作） | data.gov.tw | 每月 |
