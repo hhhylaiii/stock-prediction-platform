@@ -10,10 +10,9 @@ def bar(
     high: float = 101.0,
     low: float = 99.0,
     traded: bool = True,
-    limit_up_open: bool = False,
     limit_down_close: bool = False,
 ) -> Bar:
-    return Bar(open_, high, low, traded, limit_up_open, limit_down_close)
+    return Bar(open_, high, low, traded, limit_down_close)
 
 
 LOCKED = bar(90.0, 90.0, 90.0, limit_down_close=True)
@@ -90,10 +89,3 @@ def test_raw_and_adjusted_prices_stop_on_the_same_day_at_the_same_price() -> Non
     assert raw is not None
     assert adjusted is not None
     assert adjusted.price == pytest.approx(raw.price * factor)
-
-
-def test_buying_needs_a_session_that_does_not_open_at_limit_up() -> None:
-    assert bar().buyable
-    assert not bar(limit_up_open=True).buyable
-    assert not HALTED.buyable
-    assert LOCKED.buyable

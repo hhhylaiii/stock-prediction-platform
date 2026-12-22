@@ -78,7 +78,6 @@ class Study:
             high=float(self.highs[day, name]),
             low=float(self.lows[day, name]),
             traded=bool(self.traded[day, name]),
-            limit_up_open=bool(self.limit_up_open[day, name]),
             limit_down_close=bool(self.limit_down_close[day, name]),
         )
 
@@ -95,7 +94,10 @@ class Picks:
 
 @dataclass(frozen=True)
 class Version:
-    """One row of prereg section 7 and the figures printed there."""
+    """One row of prereg section 7 and its figures.
+
+    The prereg prints one range for the random drawdowns; the three here are the study log's.
+    """
 
     name: str
     score: str
@@ -107,7 +109,7 @@ class Version:
 
 
 VERSIONS = (
-    Version("prereg_rules", COMBINED, 27.3, -29.0, stop_atrs=STOP_ATRS),
+    Version("stop_3_atr", COMBINED, 27.3, -29.0, stop_atrs=STOP_ATRS),
     Version("no_stop", COMBINED, 27.9, -28.6),
     Version("no_stop_sold_day_5", COMBINED, 10.1, -37.7, cap=CHECK_EVERY),
     Version("platform_only_no_stop", PLATFORM, 15.2, -35.8),

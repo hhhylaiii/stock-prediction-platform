@@ -136,7 +136,14 @@ def test_a_gap_through_the_stop_sells_at_the_open() -> None:
         opens=edited(market.opens, 4, 92.0),
         lows=edited(market.lows, 4, 91.0),
     )
-    assert sales(gapped) == [(4, "stop", 92.0)]
+    assert sales(gapped) == [(4, "gap", 92.0)]
+
+
+def test_an_open_at_the_stop_is_an_open_sale() -> None:
+    market = once(quotes())
+    grids = {name: edited(getattr(market, name), 4, 94.0) for name in ("opens", "lows")}
+    sold = simulate(replace(market, **grids), 0, DISCOUNTED).trades.iloc[-1]
+    assert (sold["reason"], sold["price"]) == (Reason.GAP, pytest.approx(93.9))
 
 
 def test_a_failed_check_beats_a_stop_of_the_same_day() -> None:
@@ -189,6 +196,31 @@ def test_a_halt_does_not_judge_the_stop_and_stands_at_the_last_close() -> None:
     book = simulate(paused, 0, GROSS)
     assert book.daily["worth"].iloc[2:5].tolist() == pytest.approx([1.01] * 3)
     assert sales(paused) == [(ENTRY + 20, "cap", 100.0)]
+
+
+def test_a_close_without_an_open_is_a_halt_and_does_not_move_the_worth() -> None:
+    market = once(quotes())
+    odd = replace(
+        market,
+        opens=edited(market.opens, 3, 0.0),
+        closes=edited(market.closes, 3, 80.0),
+        lows=edited(market.lows, 3, 80.0),
+    )
+    assert simulate(odd, 0, GROSS).daily["worth"].iloc[3] == pytest.approx(1.0)
+    assert sales(odd) == [(ENTRY + 20, "cap", 100.0)]
+
+
+def test_a_sale_records_its_entry_result_and_limit_down_open() -> None:
+    market = once(weak_from(1, quotes()))
+    fallen = replace(
+        market,
+        opens=edited(market.opens, CHECK, 95.0),
+        limit_down_open=edited(market.limit_down_open, CHECK, True),
+    )
+    bought, sold = simulate(fallen, 0, GROSS).trades.to_dict("records")
+    assert (sold["entered"], sold["sessions"], sold["waited"]) == (DAYS[ENTRY], 5, 0)
+    assert sold["net"] == pytest.approx(-0.05)
+    assert (bought["limit_down_open"], sold["limit_down_open"]) == (False, True)
 
 
 def test_a_delisted_holding_settles_at_its_last_close_without_slippage() -> None:
@@ -335,12 +367,15 @@ def test_an_ex_dividend_fall_alone_does_not_stop() -> None:
     market = once(quotes())
     assert sales(dividends(market, {3: 0.9}, 40)) == [(ENTRY + 20, "cap", 90.0)]
     unadjusted = replace(dividends(market, {3: 0.9}, 0), atr=market.atr)
-    assert sales(unadjusted)[0][1] == "stop"
+    assert sales(unadjusted)[0][1] == "gap"
 
 
-def test_a_missing_atr_is_refused() -> None:
-    with pytest.raises(ValueError, match=f"1000 has no ATR on {DAYS[0]}"):
-        simulate(quotes(atr=np.full((40, 1), NAN)), 0, GROSS)
+def test_a_stock_without_an_atr_is_passed_over_before_the_best_eight() -> None:
+    market = quotes(names=12, score=np.tile(np.linspace(1.0, 0.9, 12), (40, 1)))
+    held = {str(1000 + k): Held(DAYS[0], 0.1, 90.0, 0.1) for k in range(7)}
+    missing = replace(market, atr=edited(market.atr, (0, 7), NAN))
+    assert entries(missing, 1, held) == ["1008"]
+    assert entries(replace(market, atr=edited(market.atr, (1, 7), NAN)), 1, held) == ["1007"]
 
 
 def test_the_combined_score_ranks_each_model_among_its_own_scores() -> None:

@@ -67,8 +67,8 @@ class Quotes:
 
     @cached_property
     def marks(self) -> Grid:
-        """Closes carried forward over days without one."""
-        return carry(self.closes)
+        """Closes carried forward over halts, also one that left a close without an open."""
+        return carry(np.where(self.traded, self.closes, np.nan))
 
     @cached_property
     def row(self) -> dict[date, int]:
@@ -86,7 +86,6 @@ class Quotes:
             high=float(self.highs[row, k]) / factor,
             low=float(self.lows[row, k]) / factor,
             traded=bool(self.traded[row, k]),
-            limit_up_open=bool(self.limit_up_open[row, k]),
             limit_down_close=bool(self.limit_down_close[row, k]),
         )
 
@@ -116,13 +115,17 @@ class Ledger:
 
 @dataclass(frozen=True)
 class Trade:
-    """A buy or a sale; price is raw and slipped, amount the cash spent or received."""
+    """A buy or a sale; price is raw and slipped, amount the cash spent or received.
+
+    A sale names its entry day; a delisted holding settles without a price.
+    """
 
     day: date
     stock: str
     side: Side
     price: float
     amount: float
+    entered: date | None = None
     reason: Reason | None = None
     net: float | None = None
     sessions: int = 0
@@ -200,6 +203,7 @@ def _sold(today: Today, stock: str, held: Held, outcome: Outcome) -> Trade:
         side=Side.SELL,
         price=price,
         amount=amount,
+        entered=held.entered,
         reason=outcome.reason,
         net=amount / held.spent - 1,
         sessions=today.row - today.quotes.row[held.entered],
@@ -220,9 +224,12 @@ def _open_worth(today: Today, ledger: Ledger) -> float:
 
 
 def entries(quotes: Quotes, row: int, taken: Mapping[str, Held]) -> list[str]:
-    """New names among the best buyable scores of the day before; ties go by stock id."""
+    """New names among the best buyable scores of the day before; ties go by stock id.
+
+    A stock without an ATR on the signal day has no stop and counts as not buyable.
+    """
     score = quotes.score[row - 1]
-    buyable = quotes.traded[row] & ~quotes.limit_up_open[row]
+    buyable = quotes.traded[row] & ~quotes.limit_up_open[row] & np.isfinite(quotes.atr[row - 1])
     names = np.flatnonzero(np.isfinite(score) & buyable)
     best = names[np.argsort(-score[names], kind="stable")][:LOOKED_AT]
     fresh = [quotes.stocks[k] for k in best if quotes.stocks[k] not in taken]
@@ -235,8 +242,6 @@ def _buy(today: Today, stock: str, spent: float) -> tuple[Held, Trade]:
     factor = float(quotes.factor[row, k])
     entry = quotes.bar(row, k).open
     stop = stop_price(entry, float(quotes.atr[row - 1, k]) / factor)
-    if not np.isfinite(stop):
-        raise ValueError(f"{stock} has no ATR on {quotes.days[row - 1]}")
     price = float(today.costs.bought_at(np.asarray(entry)))
     shares = spent * (1 - today.costs.buy_fee) / price
     worth = shares * float(quotes.marks[row - 1, k]) / factor

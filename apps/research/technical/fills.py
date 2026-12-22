@@ -11,12 +11,7 @@ class Bar:
     high: float
     low: float
     traded: bool
-    limit_up_open: bool
     limit_down_close: bool
-
-    @property
-    def buyable(self) -> bool:
-        return self.traded and not self.limit_up_open
 
     @property
     def sellable(self) -> bool:

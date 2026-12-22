@@ -8,10 +8,10 @@ from apps.research.technical.fills import Bar, Fill
 from apps.research.technical.position import Outcome, Reason, open_order, session, stop_price
 
 STOP = 94.0
-OPEN = Bar(100.0, 101.0, 99.0, True, False, False)
-TOUCHED = Bar(100.0, 101.0, 90.0, True, False, False)
-LOCKED = Bar(90.0, 90.0, 90.0, True, False, True)
-HALTED = Bar(90.0, 90.0, 90.0, False, False, False)
+OPEN = Bar(100.0, 101.0, 99.0, True, False)
+TOUCHED = Bar(100.0, 101.0, 90.0, True, False)
+LOCKED = Bar(90.0, 90.0, 90.0, True, True)
+HALTED = Bar(90.0, 90.0, 90.0, False, False)
 
 
 def test_the_stop_stands_three_atrs_under_the_entry() -> None:

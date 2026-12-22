@@ -119,7 +119,8 @@ def test_two_entries_a_day_until_ten_slots_are_full() -> None:
     spinning = np.array([np.roll(row, 2 * day) for day, row in enumerate(ranked)])
     worths = replay(study(names), spinning, PLAIN)
     paid = -worths.diff().iloc[1:7].to_numpy() / SIDE_COST
-    assert paid[:4] == pytest.approx([0.2] * 4, abs=0.01)
+    assert paid[:5] == pytest.approx([0.2] * 5, abs=0.01)
+    assert paid[5] == pytest.approx(0.0, abs=1e-9)
 
 
 def test_scores_are_daily_percentiles_and_need_both_models() -> None:
@@ -234,7 +235,7 @@ def test_a_missing_file_is_named(folder: Path) -> None:
 
 
 def test_figures_off_the_prereg_fail_the_command(folder: Path) -> None:
-    with pytest.raises(CommandError, match=r"more than 0\.5 points off the prereg.*prereg_rules"):
+    with pytest.raises(CommandError, match=r"more than 0\.5 points off the prereg.*stop_3_atr"):
         run(folder, LAST)
 
 

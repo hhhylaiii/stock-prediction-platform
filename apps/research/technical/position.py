@@ -12,7 +12,10 @@ STOP_ATRS = 3.0
 
 
 class Reason(StrEnum):
+    """GAP is a stop the open was already at or under."""
+
     STOP = "stop"
+    GAP = "gap"
     CHECK = "check"
     CAP = "cap"
     DELISTED = "delisted"
@@ -49,8 +52,10 @@ def open_order(age: int, checking: bool, pct: float) -> Reason | None:
 def session(bar: Bar, stop: float | None, order: Reason | None) -> Outcome:
     """One session of a position; order is today's reason to sell or the one still owed."""
     fill = exit_fill(bar, stop, leaving=order is not None)
+    if fill is not None and fill.stopped:
+        return Outcome(fill, Reason.GAP if fill.at_open else Reason.STOP)
     if fill is not None:
-        return Outcome(fill, Reason.STOP if fill.stopped else order)
+        return Outcome(fill, order)
     if order is None and missed_stop(bar, stop):
         return Outcome(reason=Reason.STOP)
     return Outcome(reason=order)
