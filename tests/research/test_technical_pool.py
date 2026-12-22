@@ -3,11 +3,11 @@ import pandas as pd
 import pytest
 
 from apps.research.technical.features import FEATURES, Values, filled_bars, score_features
-from apps.research.technical.model import Rows
+from apps.research.technical.model import ModelError, Rows
 from apps.research.technical.pool import listing_keys, pool_mask, pool_part, pool_rows
 from apps.research.technical.targets import SETTLE_DAYS
 
-DAYS = pd.bdate_range("2015-01-05", periods=80).to_numpy(dtype="datetime64[D]")
+DAYS = np.arange(np.datetime64("2015-01-05"), np.datetime64("2015-03-26"))
 
 
 def panel(listings: int = 3, seed: int = 3) -> pd.DataFrame:
@@ -147,6 +147,38 @@ def test_a_locked_limit_down_exit_waits_for_the_next_open() -> None:
     entry = found["adj_open"][31]
     assert waits.returns[30] == pytest.approx(found["adj_open"][37] / entry - 1)
     assert sells.returns[30] == pytest.approx(price / entry - 1)
+
+
+@pytest.mark.parametrize(
+    ("limit_over_price", "waits"), [(0.9, False), (1 / 1.0002, False), (1 / 1.00005, True)]
+)
+def test_one_price_all_day_blocks_the_sale_only_at_the_adjusted_lower_limit(
+    limit_over_price: float, waits: bool
+) -> None:
+    found = panel(1)
+    price = float(found["adj_close"][36])
+    limit = price * limit_over_price / 0.5
+    day = {"adj_open": price, "adj_high": price, "adj_low": price, "limit_down": limit}
+
+    part = pool_part(change(found, "S0", 36, **day), DAYS, levels)
+
+    sold = found["adj_open"][37] if waits else price
+    assert part.returns[30] == pytest.approx(sold / found["adj_open"][31] - 1)
+
+
+def test_a_halted_exit_waits_for_the_next_open() -> None:
+    found = panel(1)
+
+    part = pool_part(change(found, "S0", 36, open=0.0, adj_open=0.0), DAYS, levels)
+
+    assert part.returns[30] == pytest.approx(found["adj_open"][37] / found["adj_open"][31] - 1)
+
+
+def test_days_that_miss_a_session_or_run_backwards_are_refused() -> None:
+    with pytest.raises(ModelError, match="not among the given days"):
+        pool_part(panel(1), np.delete(DAYS, 40), levels)
+    with pytest.raises(ModelError, match="in order"):
+        pool_part(panel(1), DAYS[::-1], levels)
 
 
 def test_the_last_days_are_pool_rows_without_a_target() -> None:

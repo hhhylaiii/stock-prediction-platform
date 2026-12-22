@@ -8,7 +8,7 @@ import numpy.typing as npt
 import pandas as pd
 
 from apps.research.technical.features import FEATURES, Values, filled_bars, score_features
-from apps.research.technical.model import Matrix, Rows
+from apps.research.technical.model import Matrix, ModelError, Rows
 from apps.research.technical.targets import (
     Dates,
     Mask,
@@ -73,7 +73,7 @@ def _grids(
         "limit_up_open": panel["limit_up_open"],
     }
     keyed = pd.DataFrame(columns).set_index([pd.DatetimeIndex(panel["date"]), listing_keys(panel)])
-    wide = {name: keyed[name].unstack().reindex(days) for name in columns}
+    wide = {name: keyed[name].unstack().reindex(pd.DatetimeIndex(days)) for name in columns}
     return np.asarray(wide["pool"].columns, dtype=np.str_), wide
 
 
@@ -86,7 +86,12 @@ def pool_part(panel: pd.DataFrame, days: Sequence[np.datetime64] | Dates, levels
 
     `levels` gives support and resistance from high, low and close grids.
     """
-    listings, wide = _grids(panel, np.asarray(days, dtype="datetime64[ns]"))
+    given = np.asarray(days, dtype="datetime64[D]")
+    if not (given[1:] > given[:-1]).all():
+        raise ModelError("the days must be in order, each once")
+    if not np.isin(panel["date"].to_numpy(dtype="datetime64[D]"), given).all():
+        raise ModelError("the panel has a day that is not among the given days")
+    listings, wide = _grids(panel, given)
     grids = [wide[name].to_numpy(dtype="float64") for name in (*PRICES, "volume")]
     bars = [filled_bars(*(grid[:, at] for grid in grids)) for at in range(len(listings))]
     opens, highs, lows, closes = (
@@ -107,8 +112,7 @@ def pool_part(panel: pd.DataFrame, days: Sequence[np.datetime64] | Dates, levels
         if chosen.any():
             table = score_features(bar, support[:, at], resistance[:, at])
             features[chosen] = table.to_numpy(dtype="float32")[rows[chosen]]
-    dates = np.asarray(days, dtype="datetime64[D]")[rows]
-    return Part(dates, listings[columns], features, returns[rows, columns])
+    return Part(given[rows], listings[columns], features, returns[rows, columns])
 
 
 def pool_rows(parts: Sequence[Part]) -> Rows:
