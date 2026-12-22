@@ -48,6 +48,17 @@ def test_equal_lows_count_and_close_ones_are_dropped() -> None:
     assert np.diff(rows).tolist() == [-SPACING] * (KEPT - 1)
 
 
+def test_equal_lows_of_a_long_halt_are_spaced_from_the_last_kept_one() -> None:
+    before = 80.0
+    lows = column(*[90.0, 88.0, 86.0, 84.0, 82.0], *[before] * 16, *[85.0 + k for k in range(8)])
+    kept = list(recent_lows(lows))[-1]
+    assert kept.rows[0][:6].tolist() == [20, 17, 14, 11, 8, 5]
+    close = np.where(np.arange(len(lows))[:, None] < 6, lows, NAN)
+    close[21:] = lows[21:]
+    levels = support_resistance(close + 1, close, close)
+    assert levels.support[-1, 0] == before
+
+
 def test_only_the_latest_turns_are_kept() -> None:
     days = 12 * (KEPT + 2)
     lows = column(*(100.0 + k // 12 + abs(k % 12 - 6) for k in range(days)))
