@@ -1,0 +1,268 @@
+import hashlib
+import json
+from collections.abc import Callable
+from dataclasses import replace
+from datetime import date
+from io import StringIO
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import pytest
+import talib
+from django.core.management import call_command
+from django.core.management.base import CommandError
+
+from apps.research.management.commands import technical_study
+from apps.research.technical.book import simulate
+from apps.research.technical.costs import DISCOUNTED, FULL, LEDGERS, Costs
+from apps.research.technical.rule_inputs import FILES, load_rule_inputs, settle_rows
+from apps.research.technical.setups import LONG_BLACK
+from apps.research.technical.study_data import CHECKSUMS, StudyDataError
+from apps.research.technical.summary import figures
+from apps.research.technical.tag_stats import LAST_EXIT, hold_returns, tag_stats
+from tests.research.technical_quotes import edited, halted, locked, quotes
+
+NAN = np.nan
+FREE = Costs("free", 0.0, 0.0, 0)
+DAYS = pd.bdate_range("2015-11-02", periods=120)
+FIRST = int(np.argmax(DAYS.year >= 2016))
+END = DAYS[-1].date()
+KEYS = np.array(["1101.1", "1102.1", "1103.1", "4415.1", "4415.2"])
+SOURCE = {"commit": "c" * 40, "prereg": "p" * 40}
+
+
+def test_a_hold_runs_from_the_next_open_to_the_open_of_the_sixth_day() -> None:
+    market = quotes(20)
+    opens = edited(edited(market.opens, 3, 102.0), 8, 107.1)
+    returns = hold_returns(replace(market, opens=opens), FREE)
+    assert returns[2, 0] == pytest.approx(0.05)
+    assert returns[3, 0] == pytest.approx(0.0)
+
+
+def test_a_hold_pays_fees_and_ticks() -> None:
+    market = quotes(20)
+    full = (1 - FULL.buy_fee) * (1 - FULL.sell_fee) - 1
+    assert hold_returns(market, FULL)[0, 0] == pytest.approx(full)
+    fees = (1 - DISCOUNTED.buy_fee) * (1 - DISCOUNTED.sell_fee)
+    assert hold_returns(market, DISCOUNTED)[0, 0] == pytest.approx(99.5 / 100.5 * fees - 1)
+
+
+def test_an_ex_dividend_hold_earns_the_adjusted_return() -> None:
+    factor = np.where(np.arange(20)[:, None] < 5, 0.9, 1.0)
+    returns = hold_returns(replace(quotes(20), factor=factor), DISCOUNTED)
+    fees = (1 - DISCOUNTED.buy_fee) * (1 - DISCOUNTED.sell_fee)
+    raw_entry = 100 / 0.9
+    assert returns[0, 0] == pytest.approx(99.5 / ((raw_entry + 0.5) * 0.9) * fees - 1)
+
+
+def test_a_sale_waits_for_the_next_day_it_can_trade() -> None:
+    market = quotes(30)
+    shut = replace(market, **locked(market, 6, 90.0))
+    later = replace(shut, opens=edited(shut.opens, 7, 95.0))
+    assert hold_returns(later, FREE)[0, 0] == pytest.approx(-0.05)
+
+
+def test_a_sale_that_never_trades_takes_the_last_close() -> None:
+    market = quotes(30)
+    fallen = replace(market, closes=edited(market.closes, 5, 80.0))
+    gone = replace(fallen, **halted(fallen, slice(6, None)))
+    assert hold_returns(gone, FREE)[0, 0] == pytest.approx(-0.2)
+
+
+def test_holds_that_cannot_be_bought_or_finished_are_left_out() -> None:
+    market = quotes(20)
+    shut = replace(market, limit_up_open=edited(market.limit_up_open, 4, True))
+    found = np.isfinite(hold_returns(shut, FREE)[:, 0])
+    assert np.flatnonzero(~found).tolist() == [3, *range(20 - LAST_EXIT, 20)]
+
+
+def test_tag_stats_count_wins_and_compare_each_day_with_the_pool() -> None:
+    returns = np.array([[0.10, -0.02, 0.01], [0.04, 0.02, NAN], [0.5, 0.5, 0.5]])
+    pool = np.array([[True, True, True], [True, True, True], [True, False, True]])
+    tag = np.array([[True, True, False], [True, False, True], [False, True, False]])
+    found = tag_stats(returns, pool, {"some": tag, "none": np.zeros_like(tag)})
+    assert found["some"] == {
+        "trades": 3,
+        "win_rate": pytest.approx(200 / 3),
+        "mean": pytest.approx(4.0),
+        "excess": pytest.approx(100 * ((0.04 - 0.03) + (0.04 - 0.03)) / 2),
+    }
+    assert found["none"] == {"trades": 0, "win_rate": None, "mean": None, "excess": None}
+
+
+def test_a_delisted_stock_settles_the_day_after_its_first_day_off() -> None:
+    days = pd.bdate_range("2016-01-04", periods=10)
+    saturday = days[4] + pd.offsets.Day(1)
+    delisted = pd.DataFrame(
+        {"stock_id": ["1", "2", "3"], "delist_date": [days[2], saturday, days[-1]]}
+    )
+    assert settle_rows(days, ["1", "2", "3", "4"], delisted).tolist() == [3, 6, 10, 10]
+
+
+@pytest.fixture
+def folder(tmp_path: Path) -> Path:
+    """A round2 folder of small random matrices; 1103 halts for good and delists in March."""
+    rng = np.random.default_rng(5)
+    shape = (len(DAYS), len(KEYS))
+    close = 50 * np.exp(np.cumsum(rng.normal(0, 0.03, shape), axis=0))
+    close[90:, 2] = NAN
+    close[:, 3] = NAN
+    pool = np.isfinite(close) & (np.arange(len(DAYS))[:, None] >= 20)
+    root = tmp_path / "round2"
+    (root / "data").mkdir(parents=True)
+    np.savez(
+        root / "data/m.npz",
+        days=DAYS.to_numpy(),
+        keys=KEYS,
+        adj_factor=np.where(np.isfinite(close), 1.0, NAN).astype(np.float32),
+        limit_down=(close * 0.8).astype(np.float32),
+        limit_up_open=np.zeros(shape, dtype=bool),
+        volume=np.full(shape, 1000.0, dtype=np.float32),
+        adj_open=close.astype(np.float32),
+        adj_high=(close * 1.01).astype(np.float32),
+        adj_low=(close * 0.99).astype(np.float32),
+        adj_close=close.astype(np.float32),
+    )
+    carried = pd.DataFrame(close).ffill().to_numpy()
+    np.savez(
+        root / "data/s.npz",
+        base=pool,
+        H=(carried * 1.01).astype(np.float32),
+        L=(carried * 0.99).astype(np.float32),
+        C=carried.astype(np.float32),
+    )
+    np.save(root / "data/ml.npy", np.where(pool, rng.random(shape), NAN).astype(np.float32))
+    save_scores(root, pool)
+    delisted = pd.DataFrame({"stock_id": ["1103"], "delist_date": [DAYS[95]]})
+    delisted.to_parquet(root / "data/delist.parquet")
+    index = {"date": [day.date() for day in DAYS], "i": "TAIEX_TR", "c": np.arange(120) + 100.0}
+    pd.DataFrame(index).to_parquet(root / "data/index.parquet")
+    write_sums(root)
+    return root
+
+
+def save_scores(root: Path, pool: np.ndarray, key: str | None = None) -> None:
+    rows, names = np.nonzero(pool)
+    keys = KEYS[names]
+    if key is not None:
+        keys = edited(keys, 0, key)
+    score = np.random.default_rng(6).random(len(rows))
+    np.savez(root / "data/pred_X5_pool.npz", day=DAYS.to_numpy()[rows], key=keys, score=score)
+
+
+def write_sums(root: Path) -> None:
+    lines = [
+        f"{hashlib.sha256((root / name).read_bytes()).hexdigest()}  {root.name}/{name}"
+        for name in FILES
+    ]
+    (root.parent / CHECKSUMS).write_text("\n".join(lines) + "\n")
+
+
+def test_inputs_start_on_the_first_signal_day_of_2016(folder: Path) -> None:
+    inputs = load_rule_inputs(folder, END)
+    assert inputs.quotes.days[0] == DAYS[FIRST].date() == date(2016, 1, 1)
+    assert inputs.quotes.closes.shape == inputs.pool.shape == (len(DAYS) - FIRST, len(KEYS))
+    never = len(DAYS) - FIRST
+    assert inputs.quotes.delisted.tolist() == [never, never, 95 + 1 - FIRST, never, never]
+    assert inputs.index.iloc[0] == 100.0 + FIRST
+    assert np.isfinite(inputs.quotes.atr[0, [0, 1, 2, 4]]).all()
+    assert np.isfinite(inputs.quotes.score[:-1]).any(axis=1).all()
+    assert inputs.tags[LONG_BLACK].shape == inputs.pool.shape
+
+
+def test_the_stop_atr_is_ta_libs_on_the_whole_history(folder: Path) -> None:
+    with np.load(folder / "data/s.npz") as saved:
+        high, low, close = (saved[name][:, 0].astype(np.float64) for name in ("H", "L", "C"))
+    expected = talib.ATR(high, low, close, 14)[FIRST:]
+    np.testing.assert_allclose(load_rule_inputs(folder, END).quotes.atr[:, 0], expected)
+
+
+def test_scores_of_other_cells_than_the_pool_are_refused(folder: Path) -> None:
+    with np.load(folder / "data/s.npz") as saved:
+        save_scores(folder, saved["base"], key="9999.1")
+    write_sums(folder)
+    with pytest.raises(StudyDataError, match="does not list the pool's cells in order"):
+        load_rule_inputs(folder, END)
+
+
+@pytest.fixture
+def run(folder: Path, tmp_path: Path) -> Callable[..., str]:
+    def call(**options: object) -> str:
+        out = StringIO()
+        given = {"mode": "rules", "data": str(folder), "end": END.isoformat(), "stdout": out}
+        call_command("technical_study", **{**given, "out": str(tmp_path / "out"), **options})
+        return out.getvalue()
+
+    return call
+
+
+def test_the_rules_mode_writes_both_ledgers_and_the_tag_figures(
+    run: Callable[..., str], folder: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(technical_study, "provenance", lambda: SOURCE)
+    said = run()
+    daily = pd.read_csv(tmp_path / "out/daily.csv", float_precision="round_trip")
+    inputs = load_rule_inputs(folder, END)
+    for costs in LEDGERS:
+        worth = simulate(inputs.quotes, 0, costs).daily["worth"]
+        found = daily[daily["ledger"] == costs.name]["worth"]
+        np.testing.assert_array_equal(found, worth)
+        annual = figures(worth.pct_change().dropna(), worth)["annual"]
+        assert f"{annual:.1f}" in said
+    assert len(pd.read_csv(tmp_path / "out/trades.csv")) > 0
+    report = json.loads((tmp_path / "out/tags.json").read_text())
+    assert {key: report[key] for key in SOURCE} == SOURCE
+    assert report["priced_to"] == END.isoformat()
+    assert report["last_signal"] == DAYS[-1 - LAST_EXIT].date().isoformat()
+    assert set(report["tags"]) == {"full", "discounted"}
+    assert report["tags"]["full"][LONG_BLACK]["trades"] >= 0
+
+
+@pytest.mark.parametrize("end", ["2025-01-01", "2026-12-21"])
+def test_the_rules_mode_refuses_an_end_in_the_holdout_period(
+    run: Callable[..., str], monkeypatch: pytest.MonkeyPatch, end: str
+) -> None:
+    def never(*args: object) -> None:
+        raise AssertionError("the matrices were read")
+
+    monkeypatch.setattr(technical_study, "load_rule_inputs", never)
+    with pytest.raises(CommandError, match="before the holdout period from 2025-01-01"):
+        run(end=end)
+
+
+def test_the_rules_mode_needs_a_folder_for_its_results(run: Callable[..., str]) -> None:
+    with pytest.raises(CommandError, match="--out is required"):
+        run(out=None)
+
+
+@pytest.mark.parametrize("name", FILES)
+def test_the_rules_mode_refuses_a_changed_file(
+    run: Callable[..., str], folder: Path, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    monkeypatch.setattr(technical_study, "provenance", lambda: SOURCE)
+    with (folder / name).open("ab") as file:
+        file.write(b"x")
+    with pytest.raises(CommandError, match=f"{name} do not match {CHECKSUMS}"):
+        run()
+
+
+@pytest.mark.parametrize(
+    ("answers", "said"),
+    [
+        ({"status": "", "log": "", "rev-parse": "c"}, "is not merged into this checkout yet"),
+        ({"status": " M apps/x.py", "log": "p", "rev-parse": "c"}, "commit the code before"),
+    ],
+)
+def test_figures_need_a_merged_prereg_and_committed_code(
+    monkeypatch: pytest.MonkeyPatch, answers: dict[str, str], said: str
+) -> None:
+    monkeypatch.setattr(technical_study, "_git", lambda *args: answers[args[0]])
+    with pytest.raises(CommandError, match=said):
+        technical_study.provenance()
+
+
+def test_figures_name_their_commit_and_prereg(monkeypatch: pytest.MonkeyPatch) -> None:
+    answers = {"status": "", "log": "p", "rev-parse": "c"}
+    monkeypatch.setattr(technical_study, "_git", lambda *args: answers[args[0]])
+    assert technical_study.provenance() == {"commit": "c", "prereg": "p"}
