@@ -135,6 +135,15 @@ def test_returns_and_averages_follow_their_definitions() -> None:
     assert value(columns, "int20") == pytest.approx((close[-20:] / open_[-20:] - 1).sum())
 
 
+def test_the_first_bars_missing_overnight_return_counts_as_zero() -> None:
+    bars = filled_bars(*raw(30))
+    frame = score_features(bars, *levels(30))
+
+    assert frame["ovn5"].first_valid_index() == 4
+    assert frame["ovn20"].first_valid_index() == 19
+    assert frame["ovn5"].iloc[4] == pytest.approx((bars.open[1:5] / bars.close[:4] - 1).sum())
+
+
 def test_volatility_and_the_long_slope_follow_their_definitions() -> None:
     columns = raw()
     bars = filled_bars(*columns)
@@ -349,6 +358,21 @@ def test_the_recent_bars_give_the_same_features_as_the_whole_history(seed: int) 
     assert recent_gap(HISTORY_BARS, seed) < 1e-6
 
 
+def test_a_money_flow_of_zero_keeps_only_a_rounding_residue() -> None:
+    """After 14 falling days MFI is 0 but for its running sum's residue, so no ratio can hold."""
+    residues = []
+    for seed in range(20):
+        columns = raw(1_500, seed=seed)
+        for column in columns[:4]:
+            column[-18:] = column[-19] * 0.99 ** np.arange(1, 19)
+        whole = value(columns, "mfi")
+        recent = value([column[-HISTORY_BARS:] for column in columns], "mfi")
+        assert abs(recent - whole) < 1e-9
+        residues.append(abs(recent - whole) > 1e-6 * abs(whole))
+
+    assert any(residues)
+
+
 @pytest.mark.parametrize("seed", range(3))
 def test_a_year_of_bars_would_not_be_enough(seed: int) -> None:
     """Smoothed averages still show their seed after 260 bars, so the longer window is needed."""
@@ -392,6 +416,14 @@ def test_a_price_that_never_moves_gives_gaps_and_never_an_infinity() -> None:
     assert not np.isinf(frame.to_numpy()).any()
     assert frame[["clv", "body", "bbp", "atr5_20"]].isna().all(axis=None)
     assert frame["ret20"].iloc[-1] == 0
+
+
+def test_talib_values_of_a_price_that_never_moves_are_kept() -> None:
+    """The model was fit on TA-Lib's own answer to a zero denominator, not on a missing value."""
+    last = score_features(flat(300), *levels(300)).iloc[-1]
+
+    assert last[["k", "kd", "cci", "mfi", "adx", "di"]].tolist() == [0] * 6
+    assert last[["rsi2", "rsi5", "rsi14"]].tolist() == [50] * 3
 
 
 def test_bars_refuse_gaps_and_uneven_columns() -> None:
