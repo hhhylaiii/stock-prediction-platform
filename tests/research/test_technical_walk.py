@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import date
 
 import numpy as np
@@ -6,7 +7,8 @@ import pytest
 from apps.research.technical import walk
 from apps.research.technical.features import FEATURES
 from apps.research.technical.model import ModelError, Rows
-from apps.research.technical.walk import daily_rank_ic, last_training_day, yearly_scores
+from apps.research.technical.targets import SETTLE_DAYS
+from apps.research.technical.walk import last_training_day, rank_ic, yearly_scores
 
 DAYS = np.arange(np.datetime64("2013-11-01"), np.datetime64("2015-02-01"))
 
@@ -16,9 +18,9 @@ def rows(listings: int = 4) -> Rows:
     count = len(DAYS) * listings
     features = random.normal(size=(count, len(FEATURES))).astype("float32")
     names = np.array([f"L{number}" for number in range(listings)])
-    return Rows(
-        np.repeat(DAYS, listings), np.tile(names, len(DAYS)), features, random.random(count)
-    )
+    target = random.random(count)
+    target[-SETTLE_DAYS * listings :] = np.nan
+    return Rows(np.repeat(DAYS, listings), np.tile(names, len(DAYS)), features, target)
 
 
 def test_each_year_is_scored_by_a_model_fit_on_targets_settled_before_it(
@@ -41,11 +43,35 @@ def test_each_year_is_scored_by_a_model_fit_on_targets_settled_before_it(
     np.testing.assert_array_equal(scored[2015], found.features[-31 * 4 :, 0])
 
 
-def test_evaluation_refuses_any_day_after_2024() -> None:
+def test_evaluation_refuses_days_and_rows_after_2024() -> None:
+    found = rows()
     late = np.append(DAYS, np.datetime64("2025-01-02"))
+    moved = found.dates + (np.datetime64("2025-01-02") - DAYS[-1])
 
     with pytest.raises(ModelError, match="no day after 2024-12-31"):
-        next(yearly_scores(rows(), late, [2014]))
+        next(yearly_scores(found, late, [2014]))
+    with pytest.raises(ModelError, match="no day after 2024-12-31"):
+        next(yearly_scores(replace(found, dates=moved), DAYS, [2014]))
+
+
+def test_the_last_day_of_2024_itself_is_allowed(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(walk, "fit", lambda training: "model")
+    monkeypatch.setattr(walk, "score", lambda model, features: features[:, 0])
+    ahead = np.datetime64("2024-12-31") - DAYS[-1]
+    found = rows()
+
+    scored = dict(yearly_scores(replace(found, dates=found.dates + ahead), DAYS + ahead, [2024]))
+
+    assert len(scored[2024]) == 366 * 4
+
+
+def test_a_target_settled_after_the_given_days_is_refused() -> None:
+    found = rows()
+    target = found.target.copy()
+    target[-SETTLE_DAYS * 4] = 0.5
+
+    with pytest.raises(ModelError, match="settled on prices after"):
+        next(yearly_scores(replace(found, target=target), DAYS, [2014]))
 
 
 def test_a_year_without_history_or_days_is_refused() -> None:
@@ -56,9 +82,13 @@ def test_a_year_without_history_or_days_is_refused() -> None:
     assert last_training_day(DAYS, 11) == date(2013, 11, 1)
 
 
-def test_the_rank_correlation_is_taken_day_by_day() -> None:
-    dates = np.repeat(np.array(["2014-01-02", "2014-01-03"], dtype="datetime64[D]"), 4)
-    scores = np.array([1.0, 2, 3, np.nan, 3, 2, 1, 0])
-    target = np.array([0.1, 0.2, 0.9, 0.5, 0.1, 0.4, 0.8, np.nan])
+def test_the_rank_correlation_is_taken_day_by_day_through_2024_only() -> None:
+    dates = np.repeat(np.array(["2024-12-30", "2024-12-31"], dtype="datetime64[D]"), 31)
+    rising = np.arange(31.0)
+    scores = np.concatenate([rising, rising])
+    target = np.concatenate([rising, -rising])
+    scores[3], target[-1] = np.nan, np.nan
 
-    assert daily_rank_ic(dates, scores, target).tolist() == pytest.approx([1.0, -1.0])
+    assert rank_ic(dates, scores, target).tolist() == pytest.approx([1.0, -1.0])
+    with pytest.raises(ModelError, match="no day after 2024-12-31"):
+        rank_ic(np.full(62, np.datetime64("2025-01-02")), scores, target)
