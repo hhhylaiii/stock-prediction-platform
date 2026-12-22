@@ -22,12 +22,12 @@ from apps.research.technical.reconcile import (
     Picks,
     Study,
     Version,
-    figures,
     index_worth,
     replay,
     score_grids,
 )
 from apps.research.technical.study_data import CHECKSUMS, StudyDataError, verified
+from apps.research.technical.summary import figures
 
 DAYS = pd.bdate_range("2015-12-28", periods=40)
 START = int(np.argmax(DAYS.year >= 2016))

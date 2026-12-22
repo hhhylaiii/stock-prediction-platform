@@ -5,9 +5,15 @@ from collections.abc import Sequence
 from datetime import date
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
+from apps.market.models import IndexId
+from apps.research.technical.pivots import Grid
+
 CHECKSUMS = "SHA256SUMS"
+FIRST_YEAR = 2016
+LIMIT_SLACK = 1.0001
 
 
 class StudyDataError(ValueError):
@@ -44,3 +50,11 @@ def ending(days: pd.DatetimeIndex, end: date) -> pd.DatetimeIndex:
     if days[-1].date() != end:
         raise StudyDataError(f"the matrices end on {days[-1].date()}, not on {end}")
     return days
+
+
+def index_levels(path: Path, days: pd.DatetimeIndex) -> Grid:
+    """TAIEX_TR closes of the days, carried over missing ones."""
+    table = pd.read_parquet(path)
+    levels = table[table["i"] == IndexId.TAIEX_TR].set_index("date")["c"]
+    levels.index = pd.to_datetime(levels.index)
+    return np.asarray(levels.reindex(days).ffill(), dtype=np.float64)

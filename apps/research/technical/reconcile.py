@@ -17,10 +17,15 @@ from apps.market.models import IndexId
 from apps.research.technical.fills import Bar, Fill, exit_fill
 from apps.research.technical.levels import carry
 from apps.research.technical.pivots import Grid, Mask, Rows
-from apps.research.technical.study_data import ending, verified
+from apps.research.technical.study_data import (
+    FIRST_YEAR,
+    LIMIT_SLACK,
+    ending,
+    index_levels,
+    verified,
+)
+from apps.research.technical.summary import by_year, figures
 
-FIRST_YEAR = 2016
-YEAR_DAYS = 245
 SLOTS = 10
 ENTRIES = 2
 LOOKED_AT = 8
@@ -30,7 +35,6 @@ KEEP_AT = 0.90
 STOP_ATRS = 3.0
 SIDE_COST = (0.0038 + 0.0043) / 2
 CASH_FLOOR = 1e-9
-LIMIT_SLACK = 1.0001
 PERSISTENCE = 0.97
 TOLERANCE = 0.5
 FILES = (
@@ -165,14 +169,6 @@ def load_study(folder: Path, end: date) -> tuple[Study, Picks]:
     return study, Picks(rows, names, np.load(technical), scores)
 
 
-def index_levels(path: Path, days: pd.DatetimeIndex) -> Grid:
-    """TAIEX_TR closes of the days, carried over missing ones."""
-    table = pd.read_parquet(path)
-    levels = table[table["i"] == IndexId.TAIEX_TR].set_index("date")["c"]
-    levels.index = pd.to_datetime(levels.index)
-    return np.asarray(levels.reindex(days).ffill(), dtype=np.float64)
-
-
 def _daily_rank(values: Grid, rows: Rows) -> Grid:
     ranked = pd.Series(values).groupby(rows).rank(pct=True)
     return np.asarray(ranked, dtype=np.float64)
@@ -278,17 +274,9 @@ def index_worth(study: Study) -> pd.Series:
     return growth.iloc[study.start :]
 
 
-def figures(returns: pd.Series, worths: pd.Series) -> dict[str, float]:
-    """Annual return and largest drawdown in percent."""
-    annual = float(np.prod(1 + returns)) ** (YEAR_DAYS / len(returns)) - 1
-    drawdown = float((worths / worths.cummax() - 1).min())
-    return {"annual": 100 * annual, "drawdown": 100 * drawdown}
-
-
 def _row(version: Version, returns: pd.Series, worths: pd.Series) -> dict[str, object]:
     found = figures(returns, worths)
     gap = max(abs(found["annual"] - version.annual), abs(found["drawdown"] - version.drawdown))
-    years = (1 + returns).groupby(pd.DatetimeIndex(returns.index).year).prod() - 1
     return {
         "book": version.name,
         "annual": found["annual"],
@@ -296,7 +284,7 @@ def _row(version: Version, returns: pd.Series, worths: pd.Series) -> dict[str, o
         "drawdown": found["drawdown"],
         "prereg_drawdown": version.drawdown,
         "within": gap <= TOLERANCE,
-        **{str(year): 100 * value for year, value in years.items()},
+        **by_year(returns),
     }
 
 
