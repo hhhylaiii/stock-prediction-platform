@@ -28,8 +28,9 @@ from apps.research.technical.reconcile import (
 )
 from apps.research.technical.study_data import CHECKSUMS, StudyDataError, verified
 from apps.research.technical.summary import figures
+from tests.research.technical_quotes import weekdays
 
-DAYS = pd.bdate_range("2015-12-28", periods=40)
+DAYS = weekdays("2015-12-28", 40)
 START = int(np.argmax(DAYS.year >= 2016))
 LAST = DAYS[-1].date().isoformat()
 PLAIN = Version("plain", COMBINED, 0.0, 0.0)

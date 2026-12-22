@@ -4,6 +4,7 @@ from datetime import date
 from typing import Any
 
 import numpy as np
+import pandas as pd
 
 from apps.research.technical.book import Quotes
 from tests.research.conftest import weekday_calendar
@@ -52,3 +53,9 @@ def locked(market: Quotes, cells: Any, price: float) -> dict[str, Any]:
     grids = {name: edited(getattr(market, name), cells, price) for name in names}
     flags = ("limit_down_open", "limit_down_close")
     return {**grids, **{name: edited(getattr(market, name), cells, True) for name in flags}}
+
+
+def weekdays(start: str, count: int) -> pd.DatetimeIndex:
+    """The first count Mondays to Fridays from start."""
+    days = pd.date_range(start, periods=2 * count + 7)
+    return days[days.dayofweek < 5][:count]

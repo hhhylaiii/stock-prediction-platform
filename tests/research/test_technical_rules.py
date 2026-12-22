@@ -21,10 +21,10 @@ from apps.research.technical.setups import VOLUME_SURGE
 from apps.research.technical.study_data import CHECKSUMS, StudyDataError
 from apps.research.technical.summary import figures
 from apps.research.technical.tag_stats import LAST_EXIT, hold_returns, tag_record
-from tests.research.technical_quotes import edited, halted, locked, quotes
+from tests.research.technical_quotes import edited, halted, locked, quotes, weekdays
 
 NAN = np.nan
-DAYS = pd.bdate_range("2015-11-02", periods=120)
+DAYS = weekdays("2015-11-02", 120)
 FIRST = int(np.argmax(DAYS.year >= 2016))
 END = DAYS[-1].date()
 KEYS = np.array(["1101.1", "1102.1", "1103.1", "4415.1", "4415.2"])
@@ -104,7 +104,7 @@ def test_a_tag_that_never_showed_has_no_figures() -> None:
 
 
 def test_a_delisted_stock_settles_the_day_after_its_first_day_off() -> None:
-    days = pd.bdate_range("2016-01-04", periods=10)
+    days = weekdays("2016-01-04", 10)
     saturday = days[4] + pd.offsets.Day(1)
     delisted = pd.DataFrame(
         {"stock_id": ["1", "2", "3"], "delist_date": [days[2], saturday, days[-1]]}
