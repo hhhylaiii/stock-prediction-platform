@@ -16,6 +16,7 @@ dependencies = [
     "pyarrow>=17",
     "requests>=2.32",
     "scikit-learn>=1.5",
+    "ta-lib==0.8.4",
     "whitenoise>=6.7",
 ]
 
