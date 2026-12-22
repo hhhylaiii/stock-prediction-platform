@@ -23,9 +23,11 @@ DAYS = TradingDays(
     date(2015, 12, 31),
 )
 FIRST = date(2015, 11, 2)
+LATER = date(2015, 12, 1)
+NEXT = date(2015, 12, 2)
 
 
-def rows(days: int = 300) -> Rows:
+def rows(days: int = 301) -> Rows:
     random = np.random.default_rng(5)
     features = random.normal(size=(days * LISTINGS, len(FEATURES))).astype("float32")
     listings = np.array([f"L{number:03d}" for number in range(LISTINGS)])
@@ -37,9 +39,9 @@ def rows(days: int = 300) -> Rows:
     )
 
 
-def last_day(found: Rows) -> Rows:
+def last_day(found: Rows, day: date = AS_OF) -> Rows:
     return Rows(
-        found.dates[-LISTINGS:],
+        np.full(LISTINGS, np.datetime64(day)),
         found.listings[-LISTINGS:],
         found.features[-LISTINGS:],
         np.full(LISTINGS, np.nan),
@@ -63,9 +65,11 @@ def test_a_frozen_model_scores_the_same_after_a_reload(model_dir: Path) -> None:
 
     assert (row.run_id, row.path) == ("technical-2015-11-01", "technical/technical-2015-11-01.txt")
     assert (row.train_start, row.train_end) == (date(2015, 1, 5), date(2015, 10, 21))
-    assert row.rows == len(found.dates) - 10 * LISTINGS
+    assert row.rows == len(found.dates) - 11 * LISTINGS
     assert row.recipe["features"] == list(FEATURES)
-    assert np.isfinite(score(loaded, found.features)).all()
+    once, again = score(loaded, found.features), score(load(row), found.features)
+    assert np.isfinite(once).all()
+    np.testing.assert_array_equal(once, again)
     assert [path.name for path in (model_dir / "technical").iterdir()] == [f"{row.run_id}.txt"]
 
 
@@ -109,14 +113,56 @@ def test_a_refused_swap_leaves_no_row_and_no_file(model_dir: Path) -> None:
     found = rows()
     freeze(found, last_day(found), AS_OF, FIRST, DAYS)
     fewer = found.training(date(2015, 10, 20))
+    same = np.zeros((LISTINGS, len(FEATURES)), dtype="float32")
+    alike = replace(last_day(found, LATER), features=same)
 
     with pytest.raises(SwapRefusedError, match="fewer than the last"):
-        freeze(fewer, last_day(found), date(2015, 12, 1), date(2015, 12, 2), DAYS)
+        freeze(fewer, last_day(found, LATER), LATER, NEXT, DAYS)
     with pytest.raises(SwapRefusedError, match="no settled training row"):
-        freeze(last_day(found), last_day(found), date(2015, 12, 1), date(2015, 12, 2), DAYS)
+        freeze(last_day(found, LATER), last_day(found, LATER), LATER, NEXT, DAYS)
+    with pytest.raises(SwapRefusedError, match="same score"):
+        freeze(found, alike, LATER, NEXT, DAYS)
 
     assert TechnicalModel.objects.count() == 1
     assert len(list((model_dir / "technical").iterdir())) == 1
+
+
+@pytest.mark.django_db(transaction=True)
+def test_the_row_count_is_held_against_the_last_model_not_the_first() -> None:
+    found = rows()
+    _row(date(2015, 9, 30), date(2015, 10, 1), rows=1)
+    _row(date(2015, 10, 30), date(2015, 11, 1), rows=len(found.dates) * 2)
+
+    with pytest.raises(SwapRefusedError, match="fewer than the last"):
+        freeze(found, last_day(found), AS_OF, FIRST, DAYS)
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("day", [date(2015, 10, 31), date(2015, 11, 2)])
+def test_the_checked_pool_must_be_the_training_days_own(day: date) -> None:
+    found = rows()
+
+    with pytest.raises(ModelError, match="the one of 2015-11-01"):
+        freeze(found, last_day(found, day), AS_OF, FIRST, DAYS)
+
+    assert not TechnicalModel.objects.exists()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_failed_write_leaves_no_temporary_file(
+    model_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def full(handle: int) -> None:
+        raise OSError("no space left")
+
+    monkeypatch.setattr(store.os, "fsync", full)
+    found = rows()
+
+    with pytest.raises(OSError, match="no space"):
+        freeze(found, last_day(found), AS_OF, FIRST, DAYS)
+
+    assert list((model_dir / "technical").iterdir()) == []
+    assert not TechnicalModel.objects.exists()
 
 
 @pytest.mark.django_db(transaction=True)

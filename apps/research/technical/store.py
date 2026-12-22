@@ -57,10 +57,14 @@ def load(row: TechnicalModel) -> lgb.Booster:
 def _beside(path: Path, data: bytes) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     handle, temporary = tempfile.mkstemp(dir=path.parent, prefix=f".{path.stem}-", suffix=".tmp")
-    with os.fdopen(handle, "wb") as written:
-        written.write(data)
-        written.flush()
-        os.fsync(written.fileno())
+    try:
+        with os.fdopen(handle, "wb") as written:
+            written.write(data)
+            written.flush()
+            os.fsync(written.fileno())
+    except BaseException:
+        Path(temporary).unlink(missing_ok=True)
+        raise
     return Path(temporary)
 
 
@@ -69,8 +73,10 @@ def freeze(
 ) -> TechnicalModel:
     """Fit on the rows settled by as_of and keep the model, unless a mechanical check holds it.
 
-    `latest` is the whole pool of the latest signal day. The caller holds the research lock.
+    `latest` is the whole pool of the as_of day. The caller holds the research lock.
     """
+    if (latest.dates != np.datetime64(as_of)).any():
+        raise ModelError(f"the latest pool must be the one of {as_of}")
     training = rows.training(calendar.shift(as_of, -SETTLE_DAYS))
     if not len(training.dates):
         raise SwapRefusedError("no settled training row")
