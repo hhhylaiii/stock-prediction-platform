@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from apps.research.technical.levels import LOOKBACK, Levels, support_resistance
+from apps.research.technical.levels import Levels, support_resistance
 from apps.research.technical.pivots import KEPT, SIDE, SPACING, Grid, confirmed_lows, recent_lows
 
 NAN = np.nan
@@ -92,10 +92,10 @@ def test_a_high_equal_to_the_close_is_not_resistance(close: float, resistance: f
 
 
 def test_a_turn_expires_after_the_lookback() -> None:
-    low = valley(8 + LOOKBACK + 2, at=8)
+    low = valley(8 + 122, at=8)
     levels = support_resistance(low + 1000, low, np.full(low.shape, 100.0))
-    assert levels.support[8 + LOOKBACK, 0] == 95.0
-    assert np.isnan(levels.support[8 + LOOKBACK + 1, 0])
+    assert levels.support[8 + 120, 0] == 95.0
+    assert np.isnan(levels.support[8 + 121, 0])
 
 
 @pytest.mark.parametrize("last", [60, 200, 333])

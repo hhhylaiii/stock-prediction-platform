@@ -76,6 +76,25 @@ def test_a_weak_score_sells_at_the_check_and_not_before() -> None:
     assert sales(once(weak_from(1, quotes()))) == [(CHECK, "check", 100.0)]
 
 
+def test_an_open_sale_returns_its_money_less_both_fees() -> None:
+    daily = simulate(once(weak_from(1, quotes())), 0, FULL).daily
+    left = 0.9 + 0.1 * (1 - 0.001425) * (1 - 0.004425)
+    assert daily["cash"].iloc[CHECK - 1 : CHECK + 1].tolist() == pytest.approx([0.9, left])
+    assert daily["worth"].iloc[CHECK:].tolist() == pytest.approx([left] * (40 - CHECK))
+
+
+def test_an_open_sale_pays_for_an_entry_of_the_same_open() -> None:
+    market = quotes(30, SLOTS + 1)
+    stocks = [str(1000 + k) for k in range(SLOTS)]
+    held = {stock: Held(DAYS[20], 0.1, 50.0, 0.1) for stock in stocks}
+    due = Ledger(0.0, {**held, stocks[-1]: Held(DAYS[1], 0.1, 50.0, 0.1)})
+    score = edited(market.score, (slice(None), slice(SLOTS)), 0.95)
+    after, trades = step(replace(market, score=score), 21, due, GROSS)
+    assert [(trade.stock, trade.side) for trade in trades] == [("1009", "sell"), ("1010", "buy")]
+    assert trades[1].amount == pytest.approx(0.1)
+    assert after.cash == pytest.approx(0.0)
+
+
 def test_a_strong_score_is_held_to_the_cap() -> None:
     assert sales(once(quotes())) == [(ENTRY + 20, "cap", 100.0)]
 
