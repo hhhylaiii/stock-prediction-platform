@@ -9,7 +9,7 @@ from django.conf import settings
 from django.test import override_settings
 
 from apps.etl.models import DataQualityLog
-from apps.research import tasks
+from apps.research import markers, tasks
 from apps.research.lock import ResearchBusyError
 from tests.research.test_tasks import Severity, fast, now, retries_run_in_place, sent
 
@@ -76,7 +76,7 @@ def test_a_morning_with_every_step_done_queues_one_fit_of_the_candidates_left_be
 
     monkeypatch.setattr(tasks, "_retrain_after", lambda day: None)
     monkeypatch.setattr(tasks.shadow_train, "apply_async", queue)
-    monkeypatch.setattr(tasks, "dispatch", lambda rows: None)
+    monkeypatch.setattr(markers, "dispatch", lambda rows: None)
 
     with override_settings(
         RESEARCH_SHADOW_TRAIN_SOFT_SECONDS=1200, RESEARCH_SHADOW_TRAIN_HARD_SECONDS=1500
@@ -131,7 +131,7 @@ def test_a_fit_that_may_not_start_only_warns(
 ) -> None:
     now(DAY + timedelta(days=1), hour)
     memory[0] = free
-    monkeypatch.setattr(tasks, "_concurrency", lambda task: workers)
+    monkeypatch.setattr(tasks, "worker_processes", lambda task: workers)
 
     assert train() == "refused"
 
