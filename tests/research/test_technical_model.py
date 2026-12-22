@@ -65,6 +65,14 @@ def test_a_fit_learns_the_target_and_grows_every_round(model: lgb.Booster) -> No
     assert np.corrcoef(score(model, unseen.features), unseen.target)[0, 1] > 0.9
 
 
+def test_the_same_rows_give_the_same_model_and_the_same_scores(model: lgb.Booster) -> None:
+    again = fit(rows(days=300))
+    unseen = rows(seed=6).features
+
+    assert again.model_to_string() == model.model_to_string()
+    np.testing.assert_array_equal(score(model, unseen), score(model, unseen))
+
+
 def test_missing_features_still_get_a_score(model: lgb.Booster) -> None:
     holed = rows(days=1).features[:5].copy()
     holed[:, 1:] = np.nan
@@ -169,7 +177,7 @@ def test_a_feature_without_any_value_holds_the_swap_and_is_named() -> None:
 def test_the_technical_model_never_loads_the_serving_models_code() -> None:
     """A fresh process, since other tests import these modules in this one."""
     code = (
-        "import sys, apps.research.technical.model, apps.research.technical.targets;"
+        "import sys, apps.research.technical.model, apps.research.technical.pool;"
         "print([name for name in sys.modules if name.startswith('apps.research.')])"
     )
 

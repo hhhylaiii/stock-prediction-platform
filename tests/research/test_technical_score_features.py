@@ -1,6 +1,7 @@
 import math
 
 import numpy as np
+import pandas as pd
 import pytest
 
 from apps.research.technical.features import (
@@ -108,15 +109,40 @@ def test_every_feature_reads_the_day_itself(name: str) -> None:
     np.testing.assert_array_equal(before.iloc[:-1], after.iloc[:-1])
 
 
-def test_a_later_dividend_rescaling_every_adjusted_price_changes_nothing() -> None:
-    columns = raw()
-    scaled = [*(column * 0.4 for column in columns[:4]), columns[4]]
-    support, resistance = levels()
-
+def rescaled(columns: list[Values], factor: float) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """The features before and after a later dividend multiplies every adjusted price."""
+    scaled = [*(column * factor for column in columns[:4]), columns[4]]
+    support, resistance = levels(len(columns[0]))
     before = score_features(filled_bars(*columns), support, resistance)
-    after = score_features(filled_bars(*scaled), support * 0.4, resistance * 0.4)
+    return before, score_features(filled_bars(*scaled), support * factor, resistance * factor)
+
+
+def on_ticks(length: int = 1_200) -> list[Values]:
+    """Bars on a 0.05 tick, where the high often rises by exactly as much as the low falls."""
+    random = np.random.default_rng(3)
+    close = 2_000 + np.cumsum(random.integers(-6, 7, length))
+    open_ = close + random.integers(-3, 4, length)
+    high = np.maximum(open_, close) + random.integers(0, 5, length)
+    low = np.minimum(open_, close) - random.integers(0, 5, length)
+    volume = random.integers(1_000, 90_000, length).astype("float64")
+    return [*(np.round(ticks * 0.05, 2) for ticks in (open_, high, low, close)), volume]
+
+
+def test_a_later_dividend_changes_nothing_when_no_two_price_moves_are_equal() -> None:
+    before, after = rescaled(raw(), 0.4)
 
     np.testing.assert_allclose(after, before, rtol=1e-7, atol=1e-7)
+
+
+@pytest.mark.parametrize("factor", [0.9731, 0.95, 0.4])
+def test_on_tick_prices_a_later_dividend_moves_adx_and_di_only(factor: float) -> None:
+    """TA-Lib drops a day whose up and down moves are equal; rescaling rounds that tie away."""
+    before, after = rescaled(on_ticks(), factor)
+    others = [name for name in FEATURES if name not in ("adx", "di")]
+
+    np.testing.assert_allclose(after[others], before[others], rtol=1e-7, atol=1e-7)
+    for name in ("adx", "di"):
+        assert (after[name] - before[name]).abs().max() > 0.01
 
 
 def test_returns_and_averages_follow_their_definitions() -> None:
