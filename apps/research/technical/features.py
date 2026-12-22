@@ -1,4 +1,7 @@
-"""The 53 price and volume features of the technical score (technical/prereg.md §2)."""
+"""The 53 price and volume features of the technical score (technical/prereg.md §2).
+
+The last HISTORY_BARS bars give the same values as the whole history to within 1e-6.
+"""
 
 from dataclasses import dataclass
 
@@ -18,6 +21,7 @@ RSI_DAYS = (14, 2, 5)
 SESSION_DAYS = (5, 20)
 WILDER_DAYS = 14
 MONTH = 20
+HISTORY_BARS = 500
 
 FEATURES = (
     *(f"ret{days}" for days in RETURN_DAYS),
@@ -83,15 +87,15 @@ class Bars:
 
 
 def filled_bars(open_: Values, high: Values, low: Values, close: Values, volume: Values) -> Bars:
-    """Bars where a day without a trade repeats the last close at zero volume."""
+    """Bars where a day without an open and a close repeats the last close at zero volume."""
     traded = np.isfinite(close) & (np.nan_to_num(open_) > 0)
-    carried = pd.Series(close).ffill().to_numpy().astype("float64")
+    carried = pd.Series(np.where(traded, close, np.nan)).ffill().to_numpy().astype("float64")
     return Bars(
         open=np.where(traded, open_, carried),
         high=np.where(traded, high, carried),
         low=np.where(traded, low, carried),
         close=carried,
-        volume=np.nan_to_num(volume).astype("float64"),
+        volume=np.where(traded, np.nan_to_num(volume), 0.0),
     )
 
 

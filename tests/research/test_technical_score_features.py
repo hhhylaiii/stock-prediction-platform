@@ -5,6 +5,7 @@ import pytest
 
 from apps.research.technical.features import (
     FEATURES,
+    HISTORY_BARS,
     Bars,
     Values,
     atr14,
@@ -272,13 +273,54 @@ def test_a_halted_day_is_one_flat_bar_at_the_last_close_without_volume() -> None
     assert value(columns, "ret2", 92) == pytest.approx(100 * (columns[3][92] / columns[3][89] - 1))
 
 
-def test_a_close_without_an_open_is_flat_too() -> None:
+@pytest.mark.parametrize(("column", "missing"), [(0, 0.0), (0, NAN), (3, NAN)])
+def test_a_day_without_an_open_or_a_close_did_not_trade(column: int, missing: float) -> None:
+    """Block and odd-lot trades leave volume on a day without a regular price."""
     columns = raw(30)
-    columns[0][20] = 0.0
+    columns[column][20] = missing
 
     bars = filled_bars(*columns)
 
-    assert bars.open[20] == bars.high[20] == bars.low[20] == bars.close[20] == columns[3][20]
+    assert columns[4][20] > 0
+    assert bars.volume[20] == 0
+    assert bars.open[20] == bars.high[20] == bars.low[20] == bars.close[20] == columns[3][19]
+
+
+def recent_gap(bars_read: int, seed: int) -> float:
+    """The last day's largest relative distance from the full history's features.
+
+    Limit-sized moves around the cut and calm bars after it leave the averages their worst seed.
+    """
+    length = 1_500
+    random = np.random.default_rng(seed)
+    size = np.full(length, 0.003)
+    size[length - bars_read - 30 : length - bars_read + 30] = 0.09
+    close = 50 * np.exp(np.cumsum(random.uniform(-size, size)))
+    open_ = close * np.exp(random.uniform(-size, size))
+    high = np.maximum(open_, close) * (1 + random.uniform(0, size))
+    low = np.minimum(open_, close) * (1 - random.uniform(0, size))
+    columns = [open_, high, low, close, random.uniform(1_000, 90_000, length), *levels(length)]
+
+    def last_day(read: int) -> Values:
+        *bars, support, resistance = (column[-read:] for column in columns)
+        frame = technical_features(filled_bars(*bars), support, resistance)
+        values: Values = frame.iloc[-1].to_numpy()
+        return values
+
+    whole, recent = last_day(length), last_day(bars_read)
+    np.testing.assert_array_equal(np.isnan(recent), np.isnan(whole))
+    return float(np.nanmax(abs(recent - whole) / abs(whole)))
+
+
+@pytest.mark.parametrize("seed", range(20))
+def test_the_recent_bars_give_the_same_features_as_the_whole_history(seed: int) -> None:
+    assert recent_gap(HISTORY_BARS, seed) < 1e-6
+
+
+@pytest.mark.parametrize("seed", range(3))
+def test_a_year_of_bars_would_not_be_enough(seed: int) -> None:
+    """Smoothed averages still show their seed after 260 bars, so the longer window is needed."""
+    assert recent_gap(260, seed) > 1e-6
 
 
 @pytest.mark.parametrize("length", [1, 2, 6, 15, 40])
