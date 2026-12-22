@@ -47,12 +47,13 @@ class RuleInputs:
     index: pd.Series
 
 
-def atr_grid(high: Grid, low: Grid, close: Grid) -> Grid:
-    """ATR14 of every stock; bars already stand at the last close on days without one."""
+def atr_grid(opens: Grid, high: Grid, low: Grid, close: Grid) -> Grid:
+    """ATR14 of every stock, on the same filled bars as the technical features."""
     out = np.full(close.shape, np.nan)
     for k in np.flatnonzero(np.isfinite(close).any(axis=0)):
         volume = np.zeros(len(close))
-        out[:, k] = atr14(filled_bars(close[:, k], high[:, k], low[:, k], close[:, k], volume))
+        bars = filled_bars(opens[:, k], high[:, k], low[:, k], close[:, k], volume)
+        out[:, k] = atr14(bars)
     return out
 
 
@@ -88,31 +89,33 @@ def load_rule_inputs(folder: Path, end: date) -> RuleInputs:
     """The checked matrices cut to the days from the first signal day through end."""
     matrices, signals, platform_path, technical_path, delist, index = verified(folder, FILES)
     platform = np.round(_wide(np.load(platform_path)), FLOAT32_PLACES)
-    with np.load(matrices) as raw, np.load(signals) as bars:
+    with np.load(signals) as saved:
+        pool = saved["base"]
+    with np.load(matrices) as raw:
         days = ending(pd.DatetimeIndex(raw["days"]), end)
-        keys, pool = raw["keys"], bars["base"]
-        first = int(np.argmax(days.year >= FIRST_YEAR))
-        limit_down = raw["limit_down"] * raw["adj_factor"] * LIMIT_SLACK
-        closes = raw["adj_close"]
-        technical = pool_scores(technical_path, days, keys, pool)
-        tags = tag_masks(_wide(closes), _wide(raw["volume"]), platform)
-        quotes = Quotes(
-            days=[day.date() for day in days[first:]],
-            stocks=keys.tolist(),
-            opens=_wide(raw["adj_open"][first:]),
-            highs=_wide(raw["adj_high"][first:]),
-            lows=_wide(raw["adj_low"][first:]),
-            closes=_wide(closes[first:]),
-            factor=_wide(raw["adj_factor"][first:]),
-            atr=atr_grid(_wide(bars["H"]), _wide(bars["L"]), _wide(bars["C"]))[first:],
-            score=combined_score(platform[first:], technical[first:], pool[first:]),
-            limit_up_open=raw["limit_up_open"][first:],
-            limit_down_open=raw["adj_open"][first:] <= limit_down[first:],
-            limit_down_close=closes[first:] <= limit_down[first:],
-            delisted=settle_rows(
-                days[first:], [key.partition(".")[0] for key in keys], pd.read_parquet(delist)
-            ),
-        )
+        keys, limit_up_open = raw["keys"], raw["limit_up_open"]
+        prices = [_wide(raw[f"adj_{name}"]) for name in ("open", "high", "low", "close")]
+        factor, volume = _wide(raw["adj_factor"]), _wide(raw["volume"])
+        limit_down = _wide(raw["limit_down"]) * factor * LIMIT_SLACK
+    first = int(np.argmax(days.year >= FIRST_YEAR))
+    opens, highs, lows, closes = prices
+    technical = pool_scores(technical_path, days, keys, pool)
+    codes = [key.partition(".")[0] for key in keys]
+    quotes = Quotes(
+        days=[day.date() for day in days[first:]],
+        stocks=keys.tolist(),
+        opens=opens[first:],
+        highs=highs[first:],
+        lows=lows[first:],
+        closes=closes[first:],
+        factor=factor[first:],
+        atr=atr_grid(opens, highs, lows, closes)[first:],
+        score=combined_score(platform[first:], technical[first:], pool[first:]),
+        limit_up_open=limit_up_open[first:],
+        limit_down_open=(opens <= limit_down)[first:],
+        limit_down_close=(closes <= limit_down)[first:],
+        delisted=settle_rows(days[first:], codes, pd.read_parquet(delist)),
+    )
+    tags = {name: mask[first:] for name, mask in tag_masks(closes, volume, platform).items()}
     levels = pd.Series(index_levels(index, days), index=days).iloc[first:]
-    cut = {name: mask[first:] for name, mask in tags.items()}
-    return RuleInputs(quotes, pool[first:], cut, peer_masks(platform[first:]), levels)
+    return RuleInputs(quotes, pool[first:], tags, peer_masks(platform[first:]), levels)

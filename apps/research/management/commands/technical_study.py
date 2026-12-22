@@ -18,12 +18,15 @@ from apps.research.technical.levels import support_resistance
 from apps.research.technical.pivots import Grid
 from apps.research.technical.reconcile import TOLERANCE, Prices, Study, load_study, reconcile
 from apps.research.technical.rule_inputs import RuleInputs, load_rule_inputs
-from apps.research.technical.rule_report import run_books, summary, tag_report
+from apps.research.technical.rule_report import exits, run_books, summary, tag_report
 from apps.research.technical.study_data import StudyDataError
 
 RECONCILE, RULES = "reconcile", "rules"
 PREREG = "docs/reports/technical/prereg.md"
-DAILY_FILE, TRADES_FILE, TAGS_FILE = "daily.csv", "trades.csv", "tags.json"
+CODE = ("apps", "config", "pyproject.toml", "uv.lock", PREREG)
+DAILY_FILE, TRADES_FILE, EXITS_FILE = "daily.csv", "trades.csv", "exits.csv"
+SUMMARY_FILE, TAGS_FILE = "summary.csv", "tags.json"
+RESULTS = (DAILY_FILE, TRADES_FILE, EXITS_FILE, SUMMARY_FILE, TAGS_FILE)
 
 
 def differing(found: Grid, stored: Prices) -> int:
@@ -45,7 +48,7 @@ def _git(*args: str) -> str:
 def provenance() -> dict[str, str]:
     """The commit that computes and the last commit of the prereg; uncommitted code is refused."""
     try:
-        changed = _git("status", "--porcelain", "--", "apps", "config", PREREG)
+        changed = _git("status", "--porcelain", "--", *CODE)
         prereg = _git("log", "-1", "--format=%H", "--", PREREG)
         commit = _git("rev-parse", "HEAD")
     except (OSError, subprocess.CalledProcessError) as error:
@@ -60,8 +63,8 @@ def provenance() -> dict[str, str]:
 class Command(BaseCommand):
     help = (
         "Read-only. reconcile replays the study's books and compares them with the technical "
-        "prereg section 7; rules runs the preregistered book and writes its days, trades and tag "
-        "figures to --out. Refuses any end in the holdout period."
+        "prereg section 7; rules runs the preregistered book and writes its results to --out, "
+        "which must not hold any yet. Refuses any end in the holdout period."
     )
 
     def add_arguments(self, parser: ArgumentParser) -> None:
@@ -111,20 +114,31 @@ class Command(BaseCommand):
     def _rules(self, folder: Path, end: date, out: str | Path | None) -> None:
         if out is None:
             raise CommandError("--out is required for the rules mode")
+        out = Path(out)
+        kept = [name for name in RESULTS if (out / name).exists()]
+        if kept:
+            raise CommandError(f"{out} already holds {', '.join(kept)}; results are never replaced")
         source = provenance()
-        self._write(load_rule_inputs(folder, end), Path(out), source)
+        self._write(load_rule_inputs(folder, end), out, source)
 
     def _write(self, inputs: RuleInputs, out: Path, source: dict[str, str]) -> None:
         books = run_books(inputs)
         report = {**source, **tag_report(inputs)}
         out.mkdir(parents=True, exist_ok=True)
-        books.daily.to_csv(out / DAILY_FILE, index=False, float_format="%.17g")
-        books.trades.to_csv(out / TRADES_FILE, index=False, float_format="%.17g")
+        table = summary(books, inputs)
+        frames = {
+            DAILY_FILE: books.daily,
+            TRADES_FILE: books.trades,
+            EXITS_FILE: exits(books.trades),
+            SUMMARY_FILE: table,
+        }
+        for name, frame in frames.items():
+            frame.to_csv(out / name, index=False, float_format="%.17g")
         (out / TAGS_FILE).write_text(json.dumps(report, indent=2, allow_nan=False) + "\n")
         days = inputs.quotes.days
         self.stdout.write(f"signals {days[0]}..{days[-2]}, valued to {days[-1]}, {source}")
-        self._table(summary(books, inputs))
-        self.stdout.write(f"wrote {DAILY_FILE}, {TRADES_FILE} and {TAGS_FILE} to {out}")
+        self._table(table)
+        self.stdout.write(f"wrote {', '.join(RESULTS)} to {out}")
 
     def _table(self, table: pd.DataFrame) -> None:
         with pd.option_context("display.width", 250, "display.max_columns", None):
