@@ -738,3 +738,43 @@ class ShadowScore(models.Model):
 
     def __str__(self) -> str:
         return f"{self.candidate} {self.date} {self.stock_id}"
+
+
+class TechnicalModel(models.Model):
+    """A frozen model of the technical score: its file, hash and window; never edited.
+
+    A day is scored by the latest model whose first_signal has come. It stays out of model_run,
+    whose (objective, horizon) slots belong to the serving models.
+    """
+
+    run_id = models.CharField(max_length=64, primary_key=True)
+    as_of = models.DateField()
+    train_start = models.DateField()
+    train_end = models.DateField()
+    rows = models.PositiveIntegerField()
+    path = models.CharField(max_length=255)
+    sha256 = models.CharField(max_length=64)
+    recipe = models.JSONField()
+    first_signal = models.DateField(unique=True)
+    frozen_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        db_table = "technical_model"
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(sha256__regex=SHA256), name="technical_model_sha256"
+            ),
+            models.CheckConstraint(condition=models.Q(rows__gte=1), name="technical_model_rows"),
+            models.CheckConstraint(
+                condition=models.Q(train_start__lt=models.F("train_end"))
+                & models.Q(train_end__lt=models.F("as_of")),
+                name="technical_model_window",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(first_signal__gt=models.F("as_of")),
+                name="technical_model_scores_after_as_of",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return self.run_id
