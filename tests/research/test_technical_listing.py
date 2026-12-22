@@ -13,6 +13,7 @@ from apps.research.technical.features import FEATURES, Values
 from apps.research.technical.levels import support_resistance
 from apps.research.technical.listing import day_signals, platform_scores, rank_pool
 from apps.research.technical.pool import Part, pool_part
+from apps.research.technical.setups import VOLUME_SURGE
 from apps.research.universe import load_universe_panel
 from tests.research.technical_history import (
     CHEAP,
@@ -159,6 +160,22 @@ def test_the_platform_percentile_is_of_its_universe_and_its_gaps_are_never_liste
         assert row.rank_pct is row.buy_order is None
         assert row.tech_pct > 0
     TechnicalSignal.objects.bulk_create(rows.values())
+
+
+def test_tags_read_the_percentile_of_the_whole_universe(calendar: TradingDays, seen: Seen) -> None:
+    """The ninth of 14 is at 0.64 in the universe but 0.75 in the pool, over the tag's 0.7."""
+    predict(DAYS[899], SCORES)
+    for stock in STOCKS[8:10]:
+        before = DailyPrice.objects.get(stock_id=stock, date=DAYS[898])
+        jump = round(float(before.close or 0) * 1.05, 2)
+        DailyPrice.objects.filter(stock_id=stock, date=DAYS[899]).update(
+            close=jump, high=jump, volume=50_000_000
+        )
+
+    rows = {row.stock_id: row for row in listed(899, calendar)}
+
+    assert VOLUME_SURGE not in rows[STOCKS[8]].tags
+    assert VOLUME_SURGE in rows[STOCKS[9]].tags
 
 
 def test_no_prediction_lists_the_pool_without_an_order(calendar: TradingDays, seen: Seen) -> None:

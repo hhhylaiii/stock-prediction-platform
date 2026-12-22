@@ -32,7 +32,7 @@ def save_history(seed: int = 4) -> TradingDays:
     halted = rng.random(shape) < 0.01
     halted[-12:] = False
     halted[: len(DAYS) - 120, NEW] = True
-    halted[250:560, REUSED] = True
+    halted[250:790, REUSED] = True
     highs = np.maximum(opens, closes) * (1 + rng.uniform(0, 0.01, shape))
     lows = np.minimum(opens, closes) * (1 - rng.uniform(0, 0.01, shape))
     turnover = np.where(np.arange(shape[1]) == THIN, 20_000_000, 100_000_000)

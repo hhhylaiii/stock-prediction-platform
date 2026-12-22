@@ -142,6 +142,8 @@ def test_missed_days_are_caught_up_as_the_mornings_would_have_written_them(
     assert stored() == whole
     late = TechnicalBookDay.objects.filter(phase="list", backfilled=True, book="tech-full")
     assert [d.signal_date for d in late.order_by("signal_date")] == DAYS[FIRST + 1 : FIRST + 5]
+    fills = TechnicalBookDay.objects.filter(phase="fill", backfilled=True, book="tech-full")
+    assert [d.trade_date for d in fills.order_by("signal_date")] == DAYS[FIRST + 1 : FIRST + 5]
     assert marker(FIRST + 3).detail["backfilled"] is True
     assert marker(FIRST + 3).severity == Severity.INFO
     last = marker(FIRST + 5).detail
@@ -414,9 +416,9 @@ def test_a_failed_weekend_list_is_made_up_without_the_platform_s_steps(
 def test_the_month_s_fit_scores_from_the_next_session_and_never_the_day_s_own_list(
     frozen: TradingDays, at: Callable[..., None], sent: Sent
 ) -> None:
+    """The day's list is caught up after the fit here, and still uses the model of its day."""
     start = month_start()
     at(start)
-    assert run(start) == "done"
     assert fit(start) == "done"
 
     old, new = TechnicalModel.objects.order_by("as_of")
