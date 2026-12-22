@@ -177,6 +177,19 @@ docker compose logs -f worker
 - 每月跟著換：06:00 的 chain 每一步都完成（`research_morning` 是 info）之後，如果某個已凍結過的候選，所屬 slot 現在上線的 run 還沒有它的 artifact（例如當月重訓換模之後），就排一個 `research.shadow_train`，在同一個 worker 上依序凍結這些候選，各寫第 1 代。開始前檢查三項：06:00 到 `RESEARCH_RETRAIN_BEFORE`（09:00）之間才開始、worker 只有一個，這兩項和重訓相同；可用記憶體不低於 `RESEARCH_SHADOW_TRAIN_MIN_FREE`（預設 70%），這項是另一個設定，不沿用重訓的 `RESEARCH_RETRAIN_MIN_FREE`（程式預設 50%）：凍結的峰值約 7.3 GiB，是 11.67 GiB 的 63%。檢查沒過時不像重訓那樣隔 30 分鐘重試，直接記 warning；下一個 `research_morning` 是 info 的早上會再排，不用手動補跑。軟上限 `RESEARCH_SHADOW_TRAIN_SOFT_SECONDS`（預設 1,800 秒）、硬上限 `RESEARCH_SHADOW_TRAIN_HARD_SECONDS`（預設 2,100 秒）；2026-11-17 在主機上用唯讀連線各量兩次，C1 約 40 秒、C2 約 135 秒，峰值記憶體最高約 7.3 GiB，同樣的資料兩次得到同一個 sha256，預設約是兩個合計的 10 倍，容器裡沒量過，軟上限要小於硬上限，否則設定載入時就報錯；排進佇列時帶的是當時的設定值。到軟上限時正在凍結的那個候選丟例外、什麼都不留；到硬上限時 worker 直接殺掉子行程，還沒提交的 `shadow_artifact` 列跟著連線回滾。模型檔先寫成同目錄的暫存檔、fsync、算 sha256，列寫進去之後才改名到正式路徑，最後才提交：被殺時最多留下沒有列的暫存檔或正式路徑上的檔案，下一次凍結會清掉暫存檔、覆寫那個檔案，代數仍是同一代。`shadow_artifact.recipe` 與 `detail` 裡的 `peak_mb` 是 worker 行程到那時為止的最高 RSS，會含早上 chain、重訓與前一個候選，和重訓的 `peak_rss_mb` 一樣跨工作累積；手動 `shadow_train` 是新行程，量到的只有那次訓練。結果寫一列 `research_shadow_train`：全部凍結是 info；不能開始（含列不出落後的候選）、出錯、到軟上限都是 warning 並告警，不影響 `research_morning`。到硬上限時子行程直接被殺，不會寫 `research_shadow_train`，改由 Celery 的 `task_failure` 記一列 `task_failure` 並告警（`apps/etl/task_alerts.py`）。凍結之前，舊的 artifact 照常打分；沒凍結成功的，下一個早上再排一次。重訓當天，重訓排在前面，`shadow_train` 等它跑完時通常已過 09:00，會記一筆 warning，隔天早上再試。
 - 模型檔不在每日資料庫備份裡。同樣的資料重訓會得到同一個 sha256，但每晚重算最近 60 個交易日的特徵、還原因子重建都會改到訓練窗裡的資料，所以檔案遺失後重訓通常得不到原來的 sha256，只能用 `--replace` 寫下一代。
 
+### 技術面短線清單
+
+研究紀錄，不是投資建議。規則在 `docs/reports/technical/prereg.md`；資料在 `technical_model`、`technical_signal`、`technical_trade`、`technical_book_day` 四張表。
+
+- 第一次啟用：部署並跑完 migration 後，由使用者跑一次 `technical_fit --date D`（D 是最近一個已收盤的交易日）。寫一個 `MODEL_DIR/technical/` 的模型檔與一列 `technical_model`；`first_signal` 是 D 的下一個交易日，兩本影子帳本從那天開始，不回補更早的日子。還沒有模型時，下面的任務什麼都不做、也不寫列。
+- 每天：06:00 的 chain 跑完後排 `research.technical(D)`，先用 D 的價格成交前一個訊號日的名單，再寫 D 的名單，一個訊號日一個交易，同一天重跑不會多寫。順序是清單 → 技術模型重訓 → 每月重訓 → `shadow_train`，同一個 worker 依序跑；前兩個失敗或排不進佇列都不影響後面。
+- 補跑：漏掉的日子由下一次清單任務從最後一筆接著，依日期一天一天補。早上流程當天已經完成（週末）時，只要那個訊號日還沒有名單就再排一次清單，平台的步驟不重跑。名單在成交日 09:00 之後才寫的，`backfilled` 是 true。補寫時價格已除權息的，`adx`、`di` 可能和準時算的略有不同；寫過的列一律不重算。
+- 不開始的情況：worker 不是剛好一個（`concurrent`）；成交日 08:45（`RESEARCH_TECHNICAL_BEFORE`）之後（`late`，當天已有別的失敗代碼就保留原本那個）。拿不到研究鎖就放棄（`lock_busy`），不重試。
+- 結果在 `data_quality_log` 的 `research_technical`，`date` 是訊號日：完成是 info（`listed`、`filled` 是這次寫的日子，`backfilled`，`notes` 是每天的候選檔數與有分數的檔數，`seconds`、`free_percent`、`peak_mb`）；失敗是 warning 並告警（`reason` 是代碼，`failed` 是卡住的訊號日，`error` 是原始錯誤）。代碼另有 `timeout`、`model_missing`、`model_changed`、`not_queued`、`error`。
+- `reason` 是 `started`：跑到一半。過了 `ends_by` 還是 `started` 就是 worker 被砍掉，不會自己完成；下一次任務開始時補發一次告警，補好那天之後換成 info。
+- 每月重訓：每月前 5 個交易日裡，當月還沒有新模型就排 `research.technical_fit(D)`，06:00 到 08:30（`RESEARCH_TECHNICAL_FIT_BEFORE`）之間才開始，訓練到 D、下一個訊號日起使用，D 自己的清單仍用舊模型。只做機械檢查，不看績效；沒過（`refused`）當月不再試，其他失敗下一個早上再試，都沿用舊模型。結果在 `research_technical_fit`；前 5 個交易日都沒完成時記一列 `skipped`，要的話手動跑 `technical_fit`。
+- 兩個任務的軟、硬上限各是 480、600 秒（`RESEARCH_TECHNICAL_*`、`RESEARCH_TECHNICAL_FIT_*`）。
+
 ### 線上特徵覆蓋率檢查
 
 06:00 的 chain 在重算特徵之後、`predict` 之前，檢查凍結設計讀的每個特徵在 D 的 universe 裡有值的比例，和前 5 年同月份比（定義與門檻見 SPEC 第 5 節「資料品質檢查」的「結果寫入」那一條）。結果是 `data_quality_log` 的 `monitor_feature_coverage`，每天一列；頁面「模型輸出檢查」的「線上特徵覆蓋率」顯示最近一天的這一列，崩落的特徵排在偏低的前面。

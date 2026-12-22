@@ -42,6 +42,7 @@ from apps.research.promotion import PROMOTION_CHECK, Promoted, first_day, promot
 from apps.research.resources import free_percent, peak_rss_mb
 from apps.research.runs import PRODUCTION
 from apps.research.shadow import SHADOW_CHECK, Outcome, busy, record_books
+from apps.research.technical.tasks import queue_fit, queue_list
 
 logger = logging.getLogger(__name__)
 EVENING_CHECK = "research_evening"
@@ -390,11 +391,16 @@ def step(self: Task[Any, Any], done: list[Done], name: str, check: str, day: str
 
 @shared_task(name="research.finish")
 def finish(done: list[Done], check: str, day: str, extra: dict[str, str]) -> str:
-    """Record the chain as done, as a warning without the US close; a morning may then retrain."""
+    """Record the chain as done, or as a warning without the US close, then queue what follows.
+
+    One worker takes the queue in order: the technical list, its monthly fit, then the retrain.
+    """
     session = date.fromisoformat(day)
     severity = Severity.WARNING if extra else Severity.INFO
     record(session, check, severity, {"steps": done, **extra})
     if check == MORNING_CHECK:
+        queue_list(session)
+        queue_fit(session)
         _retrain_after(session)
         if severity == Severity.INFO:
             _shadow_train_after(session)
@@ -693,6 +699,7 @@ def morning(self: Task[Any, Any], day: str | None = None) -> str:
     else:
         session = date.fromisoformat(day)
     if _finished(session, MORNING_CHECK):
+        queue_list(session)
         return "done"
     concurrency = worker_processes(self)
     if concurrency != 1:
