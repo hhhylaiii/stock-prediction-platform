@@ -10,12 +10,18 @@ from apps.research.technical.features import (
     Values,
     atr14,
     filled_bars,
-    technical_features,
+    score_features,
 )
 
 NAN = math.nan
 LENGTH = 420
 HALTS = (90, 91, 300)
+NAMES = """
+    ret1 ret2 ret3 ret5 ret10 ret20 ret60 ret120 bias5 bias10 bias20 bias60 bias120 bias240
+    slope20 slope60 atrp atr5_20 rsi14 rsi2 rsi5 adx di dif hist dhist k kd cci mfi bbp bbw
+    clv body gap intr rng ovn5 int5 ovn20 int20 vr vr5 obv20 hi20 lo20 hi60 lo60 hi250 lo250
+    vol20 dsup dres
+"""
 
 
 def raw(length: int = LENGTH, lead: int = 0, seed: int = 3) -> list[Values]:
@@ -40,7 +46,7 @@ def levels(length: int = LENGTH) -> tuple[Values, Values]:
 
 
 def features(columns: list[Values]) -> Values:
-    return technical_features(filled_bars(*columns), *levels(len(columns[0]))).to_numpy()
+    return score_features(filled_bars(*columns), *levels(len(columns[0]))).to_numpy()
 
 
 def flat(length: int, price: float = 20.0) -> Bars:
@@ -62,9 +68,10 @@ def wilder(steps: Values, days: int) -> Values:
 
 
 def test_the_score_reads_53_distinct_features() -> None:
-    frame = technical_features(filled_bars(*raw()), *levels())
+    frame = score_features(filled_bars(*raw()), *levels())
 
     assert len(FEATURES) == len(set(FEATURES)) == 53
+    assert list(FEATURES) == NAMES.split()
     assert tuple(frame.columns) == FEATURES
     assert len(frame) == LENGTH
     assert np.isfinite(frame.drop(columns="dres").iloc[-1]).all()
@@ -76,8 +83,8 @@ def test_no_feature_changes_when_the_later_bars_are_removed(day: int, lead: int)
     columns, end = raw(lead=lead), day + 1
     support, resistance = levels()
 
-    whole = technical_features(filled_bars(*columns), support, resistance)
-    cut = technical_features(
+    whole = score_features(filled_bars(*columns), support, resistance)
+    cut = score_features(
         filled_bars(*(column[:end] for column in columns)), support[:end], resistance[:end]
     )
 
@@ -93,8 +100,8 @@ def test_every_feature_reads_the_day_itself(name: str) -> None:
     for column, factor in zip(moved, (1.01, 1.09, 0.93, 1.05, 3.0), strict=True):
         column[-1] *= factor
 
-    before = technical_features(filled_bars(*columns), support, resistance)[name]
-    after = technical_features(filled_bars(*moved), support, resistance)[name]
+    before = score_features(filled_bars(*columns), support, resistance)[name]
+    after = score_features(filled_bars(*moved), support, resistance)[name]
 
     assert np.isfinite([before.iloc[-1], after.iloc[-1]]).all()
     assert before.iloc[-1] != after.iloc[-1]
@@ -106,8 +113,8 @@ def test_a_later_dividend_rescaling_every_adjusted_price_changes_nothing() -> No
     scaled = [*(column * 0.4 for column in columns[:4]), columns[4]]
     support, resistance = levels()
 
-    before = technical_features(filled_bars(*columns), support, resistance)
-    after = technical_features(filled_bars(*scaled), support * 0.4, resistance * 0.4)
+    before = score_features(filled_bars(*columns), support, resistance)
+    after = score_features(filled_bars(*scaled), support * 0.4, resistance * 0.4)
 
     np.testing.assert_allclose(after, before, rtol=1e-7, atol=1e-7)
 
@@ -126,6 +133,22 @@ def test_returns_and_averages_follow_their_definitions() -> None:
     assert value(columns, "intr") == pytest.approx(close[-1] / open_[-1] - 1)
     assert value(columns, "ovn5") == pytest.approx((open_[-5:] / close[-6:-1] - 1).sum())
     assert value(columns, "int20") == pytest.approx((close[-20:] / open_[-20:] - 1).sum())
+
+
+def test_volatility_and_the_long_slope_follow_their_definitions() -> None:
+    columns = raw()
+    bars = filled_bars(*columns)
+    close = bars.close
+    ranges = np.maximum(bars.high[1:], close[:-1]) - np.minimum(bars.low[1:], close[:-1])
+    steps = 100 * (close[1:] / close[:-1] - 1)
+
+    assert value(columns, "vol20") == pytest.approx(steps[-20:].std())
+    assert value(columns, "slope60") == pytest.approx(
+        100 * (close[-60:].mean() / close[-80:-20].mean() - 1)
+    )
+    assert value(columns, "atr5_20") == pytest.approx(
+        wilder(ranges, 5)[-1] / wilder(ranges, 20)[-1]
+    )
 
 
 def test_ranges_and_levels_follow_their_definitions() -> None:
@@ -254,7 +277,7 @@ def test_atr_is_wilders_average_and_the_same_one_atrp_uses() -> None:
 
     assert np.isnan(atr[: lead + 14]).all()
     np.testing.assert_allclose(atr[lead + 14 :], wilder(ranges, 14)[13:])
-    frame = technical_features(bars, *levels())
+    frame = score_features(bars, *levels())
     np.testing.assert_array_equal(frame["atrp"], atr / bars.close)
 
 
@@ -286,6 +309,15 @@ def test_a_day_without_an_open_or_a_close_did_not_trade(column: int, missing: fl
     assert bars.open[20] == bars.high[20] == bars.low[20] == bars.close[20] == columns[3][19]
 
 
+@pytest.mark.parametrize(("column", "name"), [(1, "high"), (2, "low")])
+def test_a_traded_day_without_a_high_or_a_low_is_refused_by_name(column: int, name: str) -> None:
+    columns = raw(30, lead=4)
+    columns[column][20] = NAN
+
+    with pytest.raises(ValueError, match=f"bar 20 has no {name}"):
+        filled_bars(*columns)
+
+
 def recent_gap(bars_read: int, seed: int) -> float:
     """The last day's largest relative distance from the full history's features.
 
@@ -303,7 +335,7 @@ def recent_gap(bars_read: int, seed: int) -> float:
 
     def last_day(read: int) -> Values:
         *bars, support, resistance = (column[-read:] for column in columns)
-        frame = technical_features(filled_bars(*bars), support, resistance)
+        frame = score_features(filled_bars(*bars), support, resistance)
         values: Values = frame.iloc[-1].to_numpy()
         return values
 
@@ -327,7 +359,7 @@ def test_a_year_of_bars_would_not_be_enough(seed: int) -> None:
 def test_a_young_listing_keeps_the_features_it_can_compute(length: int) -> None:
     columns = raw(length)
 
-    row = technical_features(filled_bars(*columns), *levels(length)).iloc[-1]
+    row = score_features(filled_bars(*columns), *levels(length)).iloc[-1]
 
     assert math.isnan(row["bias240"])
     assert math.isnan(row["hi250"])
@@ -347,7 +379,7 @@ def test_a_history_under_260_bars_scores_as_it_does_once_it_is_longer() -> None:
 def test_no_close_at_all_gives_rows_without_values() -> None:
     empty = np.full(30, NAN)
 
-    frame = technical_features(filled_bars(*[empty] * 5), empty, empty)
+    frame = score_features(filled_bars(*[empty] * 5), empty, empty)
 
     assert frame.shape == (30, 53)
     assert frame.isna().all(axis=None)
@@ -355,7 +387,7 @@ def test_no_close_at_all_gives_rows_without_values() -> None:
 
 
 def test_a_price_that_never_moves_gives_gaps_and_never_an_infinity() -> None:
-    frame = technical_features(flat(300), *levels(300))
+    frame = score_features(flat(300), *levels(300))
 
     assert not np.isinf(frame.to_numpy()).any()
     assert frame[["clv", "body", "bbp", "atr5_20"]].isna().all(axis=None)
@@ -367,11 +399,11 @@ def test_bars_refuse_gaps_and_uneven_columns() -> None:
     holed = good.copy()
     holed[5] = NAN
 
-    with pytest.raises(ValueError, match="filled_bars"):
+    with pytest.raises(ValueError, match="bar 5 has no close"):
         Bars(good, good, good, holed, good)
-    with pytest.raises(ValueError, match="filled_bars"):
+    with pytest.raises(ValueError, match="bar 5 has no open"):
         Bars(holed, good, good, good, good)
     with pytest.raises(ValueError, match="same length"):
         Bars(good, good[:9], good, good, good)
     with pytest.raises(ValueError, match="one value per bar"):
-        technical_features(Bars(good, good, good, good, good), good[:9], good)
+        score_features(Bars(good, good, good, good, good), good[:9], good)

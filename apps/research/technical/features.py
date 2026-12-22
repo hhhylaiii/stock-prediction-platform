@@ -1,6 +1,7 @@
 """The 53 price and volume features of the technical score (technical/prereg.md §2).
 
-The last HISTORY_BARS bars give the same values as the whole history to within 1e-6.
+The last HISTORY_BARS bars of filled_bars, cut after filling, give the whole history's values to
+within 1e-6 of each value, or 1e-9 where it is a running sum's rounding residue.
 """
 
 from dataclasses import dataclass
@@ -76,8 +77,10 @@ class Bars:
         if len({column.shape for column in columns}) != 1 or self.close.ndim != 1:
             raise ValueError("bars need five one-dimensional columns of the same length")
         first = self.first
-        if any(not np.isfinite(column[first:]).all() for column in columns):
-            raise ValueError("bars have a gap after the first close; build them with filled_bars")
+        for name, column in zip(("open", "high", "low", "close", "volume"), columns, strict=True):
+            missing = np.flatnonzero(~np.isfinite(column[first:]))
+            if len(missing):
+                raise ValueError(f"bar {first + missing[0]} has no {name}")
 
     @property
     def first(self) -> int:
@@ -203,7 +206,7 @@ def _volume(bars: Bars) -> Columns:
     }
 
 
-def technical_features(bars: Bars, support: Values, resistance: Values) -> pd.DataFrame:
+def score_features(bars: Bars, support: Values, resistance: Values) -> pd.DataFrame:
     """The features of every bar from bars up to it; rows before the first close are NaN."""
     length, first = len(bars.close), bars.first
     if len(support) != length or len(resistance) != length:
