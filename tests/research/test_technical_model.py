@@ -174,16 +174,23 @@ def test_a_feature_without_any_value_holds_the_swap_and_is_named() -> None:
     assert failures == ["no training row has a value of adx"]
 
 
-def test_the_technical_model_never_loads_the_serving_models_code() -> None:
+@pytest.mark.parametrize(
+    ("setup", "modules", "refused"),
+    [
+        ("", "model pool walk", "production promotion gates models predict"),
+        ("import django; django.setup();", "store", "production promotion gates predict"),
+    ],
+)
+def test_the_technical_modules_load_nothing_of_the_platform_models(
+    setup: str, modules: str, refused: str
+) -> None:
     """A fresh process, since other tests import these modules in this one."""
-    code = (
-        "import sys, apps.research.technical.model, apps.research.technical.pool;"
-        "print([name for name in sys.modules if name.startswith('apps.research.')])"
-    )
+    wanted = [f"apps.research.technical.{name}" for name in modules.split()]
+    code = f"import sys; {setup} import {', '.join(wanted)}; print(*sys.modules, sep='\\n')"
 
     loaded = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
 
     assert loaded.returncode == 0, loaded.stderr
-    for name in ("production", "promotion", "gates", "models", "predict"):
-        assert f"'apps.research.{name}'" not in loaded.stdout
-    assert "apps.research.technical.model" in loaded.stdout
+    names = set(loaded.stdout.splitlines())
+    assert names >= set(wanted)
+    assert not names & {f"apps.research.{name}" for name in refused.split()}
