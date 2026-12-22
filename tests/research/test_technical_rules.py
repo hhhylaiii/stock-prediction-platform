@@ -17,10 +17,10 @@ from apps.research.management.commands import technical_study
 from apps.research.technical.book import simulate
 from apps.research.technical.costs import DISCOUNTED, FULL, GROSS, LEDGERS
 from apps.research.technical.rule_inputs import FILES, load_rule_inputs, settle_rows
-from apps.research.technical.setups import LONG_BLACK, VOLUME_SURGE
+from apps.research.technical.setups import LONG_BLACK, VOLUME_SURGE, tag_masks
 from apps.research.technical.study_data import CHECKSUMS, StudyDataError
 from apps.research.technical.summary import figures
-from apps.research.technical.tag_stats import LAST_EXIT, hold_returns, tag_record
+from apps.research.technical.tag_stats import hold_returns, tag_record
 from tests.research.technical_quotes import edited, halted, locked, quotes, weekdays
 
 NAN = np.nan
@@ -32,6 +32,7 @@ LOCKED = (FIRST + 8, 0)
 DOWN_OPEN = (FIRST + 12, 1)
 NO_OPEN = (FIRST + 16, 4)
 UP_OPEN = (FIRST + 20, 1)
+NEAR_LIMIT = (FIRST + 32, 1)
 AT_90 = (FIRST + 24, 0)
 INDEX_GAP = FIRST + 28
 SOURCE = {"commit": "c" * 40, "prereg": "p" * 40}
@@ -78,6 +79,19 @@ def test_a_sale_that_never_trades_takes_the_last_close() -> None:
     assert hold_returns(gone, DISCOUNTED)[0, 0] == pytest.approx(slipped)
 
 
+def test_a_sale_waits_five_days_and_then_takes_that_days_close() -> None:
+    market = quotes(30)
+    for day in range(6, 12):
+        market = replace(market, **locked(market, day, 100.0 - day))
+    assert hold_returns(market, GROSS)[0, 0] == pytest.approx(-0.11)
+    opened = replace(
+        market,
+        limit_down_close=edited(market.limit_down_close, 11, False),
+        opens=edited(market.opens, 11, 95.0),
+    )
+    assert hold_returns(opened, GROSS)[0, 0] == pytest.approx(-0.05)
+
+
 def test_a_limit_down_close_that_moved_in_the_day_still_sells() -> None:
     market = quotes(30)
     down = replace(
@@ -92,7 +106,7 @@ def test_holds_that_cannot_be_bought_or_finished_are_left_out() -> None:
     market = quotes(20)
     shut = replace(market, limit_up_open=edited(market.limit_up_open, 4, True))
     found = np.isfinite(hold_returns(shut, GROSS)[:, 0])
-    assert np.flatnonzero(~found).tolist() == [3, *range(20 - LAST_EXIT, 20)]
+    assert np.flatnonzero(~found).tolist() == [3, *range(9, 20)]
 
 
 def test_a_tag_record_nets_the_costs_and_compares_gross_returns() -> None:
@@ -147,11 +161,15 @@ def folder(tmp_path: Path) -> Path:
     for grid in prices.values():
         grid[LOCKED] = limit_down[LOCKED]
     prices["open"][DOWN_OPEN] = prices["low"][DOWN_OPEN] = limit_down[DOWN_OPEN]
+    prices["open"][NEAR_LIMIT] = prices["close"][NEAR_LIMIT] = 1.005 * limit_down[NEAR_LIMIT]
+    prices["low"][NEAR_LIMIT] = limit_down[NEAR_LIMIT]
     prices["open"][NO_OPEN] = 0.0
+    prices["close"][NO_OPEN] *= 1.3
     for grid in prices.values():
         grid[90:, 2] = grid[:, 3] = NAN
     factor = np.where(np.isfinite(raw), np.linspace(0.5, 1.0, len(DAYS))[:, None], NAN)
-    volume = np.where(np.arange(len(DAYS)) % 7 == 3, 5000.0, 1000.0)[:, None]
+    volume = np.where(np.arange(len(DAYS)) % 7 == 3, 5000.0, 1000.0)[:, None] * np.ones(shape)
+    volume[NO_OPEN] = 1e6
     pool = (np.nan_to_num(prices["open"]) > 0) & (np.arange(len(DAYS))[:, None] >= 20)
     root = tmp_path / "round2"
     (root / "data").mkdir(parents=True)
@@ -162,7 +180,7 @@ def folder(tmp_path: Path) -> Path:
         adj_factor=factor.astype(np.float32),
         limit_down=limit_down.astype(np.float32),
         limit_up_open=edited(np.zeros(shape, dtype=bool), UP_OPEN, True),
-        volume=np.broadcast_to(volume, shape).astype(np.float32),
+        volume=volume.astype(np.float32),
         adj_open=(prices["open"] * factor).astype(np.float32),
         adj_high=(prices["high"] * factor).astype(np.float32),
         adj_low=(prices["low"] * factor).astype(np.float32),
@@ -170,6 +188,7 @@ def folder(tmp_path: Path) -> Path:
     )
     np.savez(root / "data/s.npz", base=pool)
     platform = np.where(pool, rng.random(shape), NAN).astype(np.float32)
+    platform[NO_OPEN[0] + 1 :, NO_OPEN[1]] = 1.0
     np.save(root / "data/ml.npy", edited(platform, AT_90, np.float32(0.9)))
     save_scores(root, pool)
     delisted = pd.DataFrame({"stock_id": ["1103"], "delist_date": [DAYS[95]]})
@@ -250,6 +269,22 @@ def test_a_platform_percentile_saved_just_under_the_threshold_counts(folder: Pat
     assert load_rule_inputs(folder, END).peers[LONG_BLACK][AT_90[0] - FIRST, AT_90[1]]
 
 
+def test_tags_pass_over_a_close_without_an_open(folder: Path) -> None:
+    day, name = NO_OPEN
+    with np.load(folder / "data/m.npz") as saved:
+        close, volume = (
+            saved[key][:, [name]].astype(np.float64) for key in ("adj_close", "volume")
+        )
+    pct = np.load(folder / "data/ml.npy")[:, [name]]
+    assert tag_masks(close, volume, pct)[LONG_BLACK][day + 1, 0]
+    close[day], volume[day] = close[day - 1], 0.0
+    found = load_rule_inputs(folder, END).tags
+    for tag, mask in tag_masks(close, volume, pct).items():
+        np.testing.assert_array_equal(found[tag][:, name], mask[FIRST:, 0])
+    assert not found[LONG_BLACK][day + 1 - FIRST, name]
+    assert found[VOLUME_SURGE][day + 1 - FIRST :, name].any()
+
+
 def test_the_index_stands_at_its_last_close_on_a_missing_day(folder: Path) -> None:
     levels = load_rule_inputs(folder, END).index
     assert levels.iloc[INDEX_GAP - FIRST] == levels.iloc[INDEX_GAP - FIRST - 1]
@@ -318,7 +353,7 @@ def test_the_rules_mode_writes_both_ledgers_and_the_tag_figures(
     report = json.loads((tmp_path / "out/tags.json").read_text())
     assert {key: report[key] for key in SOURCE} == SOURCE
     assert report["priced_to"] == END.isoformat()
-    assert report["last_signal"] == DAYS[-1 - LAST_EXIT].date().isoformat()
+    assert report["last_signal"] == DAYS[-12].date().isoformat()
     surge = report["tags"][VOLUME_SURGE]
     assert surge["trades"] >= surge["days"] > 0
     assert surge["net"]["full"]["mean"] > surge["net"]["discounted"]["mean"]

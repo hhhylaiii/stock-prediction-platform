@@ -116,6 +116,8 @@ def load_rule_inputs(folder: Path, end: date) -> RuleInputs:
         limit_down_close=(closes <= limit_down)[first:],
         delisted=settle_rows(days[first:], codes, pd.read_parquet(delist)),
     )
-    tags = {name: mask[first:] for name, mask in tag_masks(closes, volume, platform).items()}
+    halted = ~(np.isfinite(closes) & (np.nan_to_num(opens) > 0))
+    shown, moved = np.where(halted, np.nan, closes), np.where(halted, 0.0, volume)
+    tags = {name: mask[first:] for name, mask in tag_masks(shown, moved, platform).items()}
     levels = pd.Series(index_levels(index, days), index=days).iloc[first:]
     return RuleInputs(quotes, pool[first:], tags, peer_masks(platform[first:]), levels)

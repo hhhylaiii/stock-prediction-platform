@@ -34,7 +34,7 @@ def peer_masks(platform_pct: Grid) -> dict[str, Mask]:
 
 
 def tag_masks(close: Grid, volume: Grid, platform_pct: Grid) -> dict[str, Mask]:
-    """Each tag's days and stocks from adjusted closes; a day without a bar has no volume."""
+    """Each tag's days and stocks from adjusted closes; a halt has no close and no volume."""
     closes = pd.DataFrame(carry(close))
     volumes = pd.DataFrame(np.where(closes.isna(), np.nan, np.nan_to_num(volume)))
     average = closes.rolling(60).mean()

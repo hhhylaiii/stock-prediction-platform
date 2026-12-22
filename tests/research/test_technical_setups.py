@@ -35,6 +35,19 @@ def test_pullback_is_three_days_down_five_percent_in_an_uptrend(
     assert last_day([change] * 3)[PULLBACK] is tagged
 
 
+def pulled_back(before: list[float]) -> bool:
+    """Whether 50 days at 100 that end in a six percent fall are a pullback after those closes."""
+    close = np.array([*before, *[100.0] * 47, 98.0, 96.0, 94.0])[:, None]
+    masks = tag_masks(close, np.ones(close.shape), np.ones(close.shape))
+    return bool(masks[PULLBACK][-1, 0])
+
+
+def test_a_pullback_needs_the_sixty_day_average_above_its_value_five_days_ago() -> None:
+    assert pulled_back([10.0] * 30)
+    assert pulled_back([*[10.0] * 19, 200.0, *[10.0] * 10])
+    assert not pulled_back([*[10.0] * 15, *[200.0] * 5, *[10.0] * 10])
+
+
 def test_a_fall_through_the_sixty_day_average_is_no_pullback() -> None:
     assert not last_day([-0.09] * 3)[PULLBACK]
 
@@ -47,6 +60,14 @@ def test_a_surge_doubles_the_volume_of_the_twenty_days_before(
     change: float, volume: float, tagged: bool
 ) -> None:
     assert last_day([change], volume)[VOLUME_SURGE] is tagged
+
+
+@pytest.mark.parametrize(("volume", "tagged"), [(4001.0, True), (3999.0, False)])
+def test_the_usual_volume_is_the_mean_of_all_twenty_days(volume: float, tagged: bool) -> None:
+    close = rising([0.03])
+    volumes = np.array([*[1000.0] * (DAYS - 21), *[3000.0] * 10, *[1000.0] * 10, volume])[:, None]
+    masks = tag_masks(close, volumes, np.ones(close.shape))
+    assert bool(masks[VOLUME_SURGE][-1, 0]) is tagged
 
 
 @pytest.mark.parametrize(
