@@ -312,13 +312,51 @@ def test_the_list_names_the_first_check_of_a_stock_bought_on_its_trade_day(
     assert day_of(client)["first_check_date"] == "2026-11-09"
 
 
-def test_a_trade_day_closed_after_the_list_moves_the_first_check(client: Client) -> None:
-    add_lists(OCT_30, NOV_2)
-    TradingCalendar.objects.filter(date=NOV_2).update(is_trading_day=False)
+@pytest.mark.parametrize(
+    ("closed", "trade", "first", "checks"),
+    [
+        ([], "2026-11-02", "2026-11-09", ["2026-11-04", "2026-11-05", "2026-11-03"]),
+        ([2], "2026-11-03", "2026-11-10", ["2026-11-05", "2026-11-06", "2026-11-04"]),
+        ([2, 3], "2026-11-04", "2026-11-11", ["2026-11-06", "2026-11-09", "2026-11-05"]),
+        ([2, 5], "2026-11-03", "2026-11-11", ["2026-11-06", "2026-11-09", "2026-11-04"]),
+    ],
+)
+def test_a_trade_day_closed_after_the_list_moves_it_and_every_check(
+    client: Client, closed: list[int], trade: str, first: str, checks: list[str]
+) -> None:
+    held = [
+        keep("9901", NOV_4),
+        keep("9902", date(2026, 11, 5), next_check_kind="cap"),
+        keep("9904", NOV_3, check_deferred=True),
+        sell("9903", "check"),
+    ]
+    add_lists(OCT_30, NOV_2, held)
+    days = sessions_until(OCT_30)
+    add_trade(OCT_27, OCT_28, "9901")
+    add_trade(days[-18], days[-17], "9902")
+    add_trade(days[-6], days[-5], "9904")
+    add_trade(days[-6], days[-5], "9903")
+    TradingCalendar.objects.filter(date__in=[date(2026, 11, day) for day in closed]).update(
+        is_trading_day=False
+    )
 
     shown = day_of(client, date="2026-10-30")
+    alone = stock_of(client, "9901")
 
-    assert (shown["trade_date"], shown["first_check_date"]) == ("2026-11-02", "2026-11-10")
+    assert (shown["trade_date"], shown["first_check_date"]) == (trade, first)
+    assert [row["next_check_date"] for row in shown["holdings"]] == [*checks, None]
+    assert (alone["trade_date"], alone["position"]["next_check_date"]) == (trade, checks[0])
+
+
+def test_a_check_day_closed_after_the_list_is_left_as_written(client: Client) -> None:
+    add_lists(OCT_30, NOV_2, [keep("9901", NOV_3)])
+    add_trade(OCT_27, OCT_28, "9901")
+    TradingCalendar.objects.filter(date=NOV_3).update(is_trading_day=False)
+
+    shown = day_of(client)
+
+    assert shown["trade_date"] == "2026-11-02"
+    assert shown["holdings"][0]["next_check_date"] == "2026-11-03"
 
 
 def test_a_cap_past_the_calendar_is_left_out(client: Client) -> None:

@@ -29,7 +29,7 @@ from apps.research.technical.models import (
     TechnicalTrade,
 )
 from apps.research.technical.pivots import Grid, Mask, Rows
-from apps.research.technical.position import CAP, CHECK_EVERY, Reason, stop_price, target_price
+from apps.research.technical.position import CAP, Reason, stop_price, target_price, until_check
 
 RULE_VERSION = "prereg-2026-12-22"
 OPEN = time(9, 0)
@@ -274,7 +274,7 @@ def next_action(
     due = ordered(held, age, listed.get(stock, np.nan), bool(listed))
     reason = Reason.DELISTED if delist is not None and delist <= days.signal else due.owed
     since = days.calendar.shift(days.signal, 1 - held.waited) if held.waited else None
-    wait = 1 if due.unchecked else CHECK_EVERY - age % CHECK_EVERY
+    wait = until_check(age, due.unchecked)
     kept = reason is None
     return {
         "stock_id": stock,

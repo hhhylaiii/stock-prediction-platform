@@ -43,6 +43,11 @@ def target_price(entry: float, atr: float) -> float:
     return entry + TARGET_ATRS * atr
 
 
+def until_check(age: int, deferred: bool) -> int:
+    """Sessions from a trade day to the next check of a position that old on it."""
+    return 1 if deferred else CHECK_EVERY - age % CHECK_EVERY
+
+
 def open_order(age: int, checking: bool, pct: float) -> Reason | None:
     """Why the open sells, from the sessions held and the percentile of the day before, or None.
 
