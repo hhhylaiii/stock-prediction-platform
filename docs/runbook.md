@@ -190,6 +190,10 @@ docker compose logs -f worker
 - 每月重訓：每月前 5 個交易日裡，當月還沒有新模型就排 `research.technical_fit(D)`，06:00 到 08:30（`RESEARCH_TECHNICAL_FIT_BEFORE`）之間才開始，訓練到 D、下一個訊號日起使用，D 自己的清單仍用舊模型。只做機械檢查，不看績效；沒過（`refused`）當月不再試，其他失敗下一個早上再試，都沿用舊模型。結果在 `research_technical_fit`；前 5 個交易日都沒完成時記一列 `skipped`，要的話手動跑 `technical_fit`。
 - 兩個任務的軟、硬上限各是 480、600 秒（`RESEARCH_TECHNICAL_*`、`RESEARCH_TECHNICAL_FIT_*`）。
 - 看結果：頁面 `#technical`，API 是 `/api/technical/signals`、`/api/technical/performance`、`/api/stocks/<代號>/technical`。頁面寫「沒有寫成」時照上面的代碼查 `data_quality_log`，原始錯誤只在那裡，API 不回傳。成交日 08:45 加硬上限（預設 08:55）過後還沒有任何紀錄，頁面會顯示過期。
+- 和 H70/N30 比：`uv run python manage.py technical_report`，唯讀，在資料庫端就擋寫入，沒有任何選項。技術帳本讀已存的成交列；H70/N30 用 `prediction` 現存的排名分數，從同一個訊號日的現金 1.0 重新模擬，不是首頁那本 11/16 起的影子帳本。兩種成本口徑都印，折扣加滑價是主要的，滑價是買賣各差一個升降單位。
+  - 每個口徑列出累積報酬、年化、最大回撤、年換手（一年都算 245 天）、賣出筆數、勝率、停損次數，和同期 `TAIEX_TR`；下面一行是每日淨報酬的差（技術減 H70/N30）的合計、平均、Newey-West t（lag 5）。
+  - 不滿 60 個成交日時不印年化、年換手、t，只寫有幾天；60 是 prereg 第 6 節事先寫死的樣本長度。超過 60 天後先印前 60 天，再印到最近一天。
+  - 印「`untradable_t1` … is not settled」時，等當晚的 label 重建完再跑。全額口徑的 H70/N30 和 `holding_sim --source prediction --start <第一個訊號日> --end <最後成交日>` 是同一次模擬；`holding_sim` 一年算 252 天，年化與換手要換算才會相同。
 - 回測檔 `apps/api/technical_backtest.json` 不手改。來源資料夾有變才用 `uv run python scripts/technical_backtest.py <第一次> <第二次>` 重建；雜湊不符、兩次的標籤統計不同或讀到 2025 年以後都會拒絕。
 
 ### 線上特徵覆蓋率檢查
