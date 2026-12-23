@@ -7,6 +7,7 @@ from django.test import Client
 from pytest_django import DjangoAssertNumQueries
 
 from apps.api.technical import SHOWN
+from apps.market.models import TradingCalendar
 from apps.research.technical.position import CAP
 from tests.api.conftest import (
     NOV_2,
@@ -309,6 +310,15 @@ def test_the_list_names_the_first_check_of_a_stock_bought_on_its_trade_day(
     add_lists(OCT_30, NOV_2)
 
     assert day_of(client)["first_check_date"] == "2026-11-09"
+
+
+def test_a_trade_day_closed_after_the_list_moves_the_first_check(client: Client) -> None:
+    add_lists(OCT_30, NOV_2)
+    TradingCalendar.objects.filter(date=NOV_2).update(is_trading_day=False)
+
+    shown = day_of(client, date="2026-10-30")
+
+    assert (shown["trade_date"], shown["first_check_date"]) == ("2026-11-02", "2026-11-10")
 
 
 def test_a_cap_past_the_calendar_is_left_out(client: Client) -> None:
