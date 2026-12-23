@@ -313,6 +313,15 @@ def test_an_early_report_says_how_many_days_it_has() -> None:
     assert shown["stops"].isna().tolist() == [False, True, True]
 
 
+def test_the_rank_ic_counts_the_signal_days_settled_by_the_last_fill() -> None:
+    lived(70)
+
+    text = printed()
+
+    assert "59 settled signal days: no mean under 60" in text
+    assert "days with an IC" not in text
+
+
 def test_an_index_without_its_first_close_is_left_out() -> None:
     market, _ = lived(12)
     IndexDaily.objects.filter(date=market.days[0]).delete()

@@ -19,12 +19,21 @@ from apps.research.technical.compare import (
     table,
 )
 from apps.research.technical.costs import DISCOUNTED
+from apps.research.technical.signal_ic import SignalIC, signal_ic
 
 TITLES = {
     costs.name: f"{costs.name}: fees {costs.buy_fee:.4%} in, {costs.sell_fee:.4%} out, "
     f"{costs.ticks} tick of slippage{' (main)' if costs is DISCOUNTED else ''}"
     for costs in ORDER
 }
+
+IC_NOTE = (
+    "daily rank IC of the stored scores against the technical model's own target, within the "
+    "day's pool:\nbought at the adjusted open of t+1, sold at the first sellable open from t+6 "
+    "to t+11, else t+11's close;\nstocks that could not be bought at t+1 are left out. The prereg "
+    "asks for this IC but names no return:\nthe target was chosen on 2026-12-23, before the first "
+    "list"
+)
 
 
 def _count(value: float) -> str:
@@ -42,11 +51,28 @@ class Command(BaseCommand):
             with transaction.atomic():
                 with connection.cursor() as cursor:
                     cursor.execute("SET TRANSACTION READ ONLY")
-                found = compare(TradingDays.from_db())
+                calendar = TradingDays.from_db()
+                found = compare(calendar)
+                ic = signal_ic(calendar, found.days)
         except (ValueError, CalendarError) as error:
             raise CommandError(str(error)) from error
         for count in spans(len(found.days) - 1):
             self._span(found, count)
+        self._ic(ic)
+
+    def _ic(self, found: SignalIC) -> None:
+        settled = len(found.days)
+        self.stdout.write(IC_NOTE)
+        if settled < SAMPLE_DAYS:
+            self.stdout.write(f"{settled} settled signal days: no mean under {SAMPLE_DAYS}")
+            return
+        for count in spans(settled):
+            self.stdout.write(
+                f"{count} settled signal days, {found.days[0]} to {found.days[count - 1]}"
+            )
+            for name, ic in found.first(count).items():
+                mean = "-" if ic.empty else f"{ic.mean():.4f}"
+                self.stdout.write(f"  {name}: mean {mean} over {len(ic)} days with an IC")
 
     def _span(self, found: Comparison, count: int) -> None:
         days = found.days
