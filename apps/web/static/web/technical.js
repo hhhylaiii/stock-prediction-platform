@@ -29,7 +29,8 @@
   const signOf = x => x > 0 ? '+' : x < 0 ? '−' : '';
   const pct = (x, digits) => has(x) ? signOf(x) + Math.abs(x * 100).toFixed(digits === undefined ? 1 : digits) + '%' : '—';
   const plain = (x, digits) => has(x) ? (x * 100).toFixed(digits === undefined ? 1 : digits) + '%' : '—';
-  const score = x => has(x) ? (Math.floor(Math.round(x * 1000000) / 1000) / 10).toFixed(1) + '%' : '—';
+  const points = x => has(x) ? (Math.floor(Math.round(x * 1000000) / 1000) / 10).toFixed(1) : '—';
+  const score = x => has(x) ? points(x) + '%' : '—';
   const price = x => has(x) ? x.toLocaleString('en-US', { minimumFractionDigits: x < 500 ? 2 : 0, maximumFractionDigits: 2 }) : '—';
   const int = x => Number(x).toLocaleString('en-US');
   const colored = x => !has(x) || x === 0 ? pct(x) : '<span style="color:var(--' + (x > 0 ? 'up' : 'down') + ')">' + pct(x) + '</span>';
@@ -79,7 +80,7 @@
 
   function candidateHtml(row) {
     const own = Object.assign({}, row, { target_ref_pct: row.target_pct });
-    return '<article class="t-card" data-stock="' + esc(row.stock_id) + '"><header><span class="t-order">候補 ' + int(row.buy_order) + '</span>' + nameHtml(row) + (row.held ? '<span class="t-tag held">持有中</span>' : '') + tagsHtml(row.tags) + '<span class="t-score">' + score(row.rank_pct) + '</span></header>' +
+    return '<article class="t-card" data-stock="' + esc(row.stock_id) + '"><header><span class="t-order">候補 ' + int(row.buy_order) + '</span>' + nameHtml(row) + (row.held ? '<span class="t-tag held">持有中</span>' : '') + tagsHtml(row.tags) + '<span class="t-score combined">綜合分數 ' + points(row.rank_pct) + '</span></header>' +
       candles(row, row.stock_id) +
       levelsHtml(own, {}, true) +
       '<p class="t-scores faint">進場參考 ' + price(row.entry_ref) + '（' + md(row.base_date) + ' 收盤）。候選池內百分位：技術 ' + score(row.tech_pct) + '、平台 5 日 ' + score(row.platform_pct) + '；平台在全部可交易股票內 ' + score(row.platform_pct_universe) + '。</p></article>';
@@ -100,7 +101,7 @@
     return '<article class="t-card" data-stock="' + esc(row.stock_id) + '"><header>' + nameHtml(row) + (row.in_full ? '' : '<span class="t-tag only">全額那本沒有</span>') + tagsHtml(row.tags) + '<span class="t-score">' + colored(row.return_pct) + '</span></header>' +
       '<p class="t-next' + (row.next_action === 'sell' ? ' sell' : '') + '">' + esc(nextText(row, d.trade_date)) + '</p>' +
       candles(row, row.stock_id) + levelsHtml(row, {}, false) +
-      '<p class="t-scores faint">' + md(row.entry_date) + ' 進場，已過 ' + int(row.days_held) + ' 個交易日' + last + '。' + md(d.signal_date) + ' 收盤 ' + price(row.last_price) + '，' + (has(row.rank_pct) ? '綜合分數 ' + score(row.rank_pct) : '沒有綜合分數') + '。</p></article>';
+      '<p class="t-scores faint">' + md(row.entry_date) + ' 進場，已過 ' + int(row.days_held) + ' 個交易日' + last + '。' + md(d.signal_date) + ' 收盤 ' + price(row.last_price) + '，' + (has(row.rank_pct) ? '綜合分數 ' + points(row.rank_pct) : '沒有綜合分數') + '。</p></article>';
   }
 
   function renderHoldings(d) {
@@ -115,13 +116,16 @@
     byId.candidates.innerHTML = rows.length ? '<div class="t-cards">' + rows.map(candidateHtml).join('') + '</div>' : placeholder(d.signal_date ? '這份清單沒有候選股。' : '還沒有清單。');
   }
 
-  function liveTable(live) {
-    const cells = [['報酬', book => colored(book.return)], ['最大回撤', book => pct(book.max_drawdown)], ['一年換手率（一年 245 天）', book => has(book.turnover) ? book.turnover.toFixed(1) + ' 倍' : '—'], ['勝率（已出場）', book => has(book.closed) ? plain(book.win_rate) : '—'],
-      ['平均每筆損益（已扣成本）', book => pct(book.avg_net, 2)], ['已出場／還沒出場', book => has(book.closed) ? int(book.closed) + '／' + int(book.open) + ' 檔' : '—'], ['停損次數', book => has(book.stops) ? int(book.stops) : '—']];
-    const columns = [...BOOKS.map(([key, name]) => [name, live.books[key]]), ['大盤含息', live.index]];
-    return '<div class="scroll"><table class="t-table"><thead><tr><th></th>' + columns.map(([name]) => '<th>' + name + '</th>').join('') + '</tr></thead><tbody>' +
-      cells.map(([label, cell]) => '<tr><th>' + label + '</th>' + columns.map(([, book]) => '<td>' + cell(book) + '</td>').join('') + '</tr>').join('') + '</tbody></table></div>';
+  const RESULT_ROWS = [['報酬', book => colored(book.return)], ['最大回撤', book => pct(book.max_drawdown)]];
+  const DETAIL_ROWS = [['一年換手率（一年 245 天）', book => has(book.turnover) ? book.turnover.toFixed(1) + ' 倍' : '—'], ['勝率（已出場）', book => plain(book.win_rate)],
+    ['平均每筆損益（已扣成本）', book => pct(book.avg_net, 2)], ['已出場／還沒出場', book => has(book.closed) ? int(book.closed) + '／' + int(book.open) + ' 檔' : '—'], ['停損次數', book => has(book.stops) ? int(book.stops) : '—']];
+
+  function table(cls, columns, rows) {
+    return '<div class="scroll"><table class="t-table ' + cls + '"><thead><tr><th></th>' + columns.map(([name]) => '<th>' + name + '</th>').join('') + '</tr></thead><tbody>' +
+      rows.map(([label, cell]) => '<tr><th>' + label + '</th>' + columns.map(([, book]) => '<td>' + cell(book) + '</td>').join('') + '</tr>').join('') + '</tbody></table></div>';
   }
+
+  const folded = (id, title, body) => '<details class="history" id="' + id + '"><summary>' + title + '</summary>' + body + '</details>';
 
   function dailyTable(days, series) {
     return '<details class="history"><summary>每日淨值</summary><div class="scroll"><table class="t-table"><thead><tr><th>日期</th>' + series.map(line => '<th>' + line.name + '</th>').join('') + '</tr></thead><tbody>' +
@@ -138,10 +142,12 @@
     ];
     const progress = '第 ' + int(live.signal_days) + '／' + int(live.target_days) + ' 個訊號日，從 ' + live.start + ' 起。' + (live.signal_days < live.target_days ? '還不到 ' + int(live.target_days) + ' 天，數字不能下結論。' : '');
     const moved = days.length > 1;
-    byId.live.innerHTML = '<p class="sub t-progress">' + progress + '</p>' +
-      (moved ? '<div class="legend">' + series.slice().reverse().map(line => '<span>' + swatch(line.color, line.dash) + line.name + '</span>').join('') + '</div><div class="chart" id="technical-lines"></div>' : placeholder('還沒有成交日，下一個交易日收盤後開始有淨值。')) +
-      liveTable(live) + (moved ? dailyTable(days, series.slice().reverse()) : '');
-    if (moved) drawLines(el('technical-lines'), days, series);
+    const columns = [...BOOKS.map(([key, name]) => [name, live.books[key]]), ['大盤含息', live.index]];
+    const chart = moved ? '<div class="legend">' + series.slice().reverse().map(line => '<span>' + swatch(line.color, line.dash) + line.name + '</span>').join('') + '</div><div class="chart" id="technical-lines"></div>' : '';
+    byId.live.innerHTML = '<p class="sub t-progress">' + progress + (moved ? '' : '還沒有成交日，下一個交易日收盤後開始有淨值。') + '</p>' + table('t-results', columns, RESULT_ROWS) +
+      folded('technical-live-more', '上線後的明細', chart + table('t-more', columns, DETAIL_ROWS) + note('勝率與平均每筆損益只算已出場的，還沒出場的檔數列在旁邊。') + (moved ? dailyTable(days, series.slice().reverse()) : ''));
+    const more = el('technical-live-more');
+    more.addEventListener('toggle', () => { if (moved && more.open && !el('technical-lines').firstChild) drawLines(el('technical-lines'), days, series); });
   }
 
   const RUN_NAMES = { first: '第一次', second: '第二次' };
@@ -154,11 +160,9 @@
 
   function backtestTable(b) {
     const columns = b.runs.flatMap(run => BOOKS.map(([key, name]) => [RUN_NAMES[run.run] + '<br>' + name, run.books[key]])).concat([['<br>大盤含息', b.index]]);
-    const rows = [['年化', book => pct(book.annual)], ['最大回撤', book => pct(book.max_drawdown)], ['勝率', book => plain(book.win_rate)], ['賣出筆數', book => has(book.sales) ? int(book.sales) : '—'], ['停損次數', book => has(book.stops) ? int(book.stops) : '—']];
     const years = Object.keys(b.index.years).map(year => [year, book => pct(book.years[year]) + ((book.behind || []).includes(year) ? '<span class="t-behind">輸</span>' : '')]);
-    const table = (cls, lines) => '<div class="scroll"><table class="t-table ' + cls + '"><thead><tr><th></th>' + columns.map(([name]) => '<th>' + name + '</th>').join('') + '</tr></thead><tbody>' +
-      lines.map(([label, cell]) => '<tr><th>' + label + '</th>' + columns.map(([, book]) => '<td>' + cell(book) + '</td>').join('') + '</tr>').join('') + '</tbody></table></div>';
-    return table('t-backtest', rows) + '<details class="history"><summary>逐年報酬</summary>' + table('t-years', years) + note('「輸」是那年報酬低於大盤含息。') + '</details>';
+    return table('t-backtest', columns, [['年化', book => pct(book.annual)], ['最大回撤', book => pct(book.max_drawdown)], ...years,
+      ['勝率', book => plain(book.win_rate)], ['賣出筆數', book => has(book.sales) ? int(book.sales) : '—'], ['停損次數', book => has(book.stops) ? int(book.stops) : '—']]);
   }
 
   function tagTable(b) {
@@ -172,11 +176,12 @@
 
   function renderBacktest(b) {
     const scores = b.runs.map(run => RUN_NAMES[run.run] + '用' + run.scores + '的技術分數').join('，');
-    byId.backtest.innerHTML = '<p class="t-headline">' + esc(headlineText(b)) + '</p>' + backtestTable(b) +
-      note(esc('訊號日 ' + b.period.first_signal + ' 到 ' + b.period.last_signal + '，估值到 ' + b.period.priced_to + '。' + scores + '，其餘完全相同；兩次用的是同一段行情，不是兩份獨立的證據。第二次較高的原因沒有拆開，不能說平台的分數比較好。')) +
-      '<h3 class="t-sub t-later">標籤的成績</h3>' + tagTable(b) +
-      note(esc('候選池裡有標籤的股票，隔天開盤買、固定抱 5 日的成績，不是清單或帳本的成績。訊號日 ' + b.tag_period.first_signal + ' 到 ' + b.tag_period.last_signal + '。勝率與平均每筆損益用折扣加滑價，已扣成本、逐筆平均；兩欄「多」未扣成本、逐日平均。「比同樣排名的股票多」才是標籤自己的貢獻：和同一天、平台排名也達到同樣門檻的股票比。兩次回測的標籤成績相同，因為標籤不用技術分數。')) +
-      '<details class="history"><summary>回測的來源</summary>' + note(esc(sourceText(b))) + '</details>';
+    const period = '訊號日 ' + b.period.first_signal + ' 到 ' + b.period.last_signal + '，估值到 ' + b.period.priced_to + '。「輸」是那年報酬低於大盤含息。' + scores + '，其餘完全相同；兩次用的是同一段行情，不是兩份獨立的證據。第二次較高的原因沒有拆開，不能說平台的分數比較好。';
+    const tags = '候選池裡有標籤的股票，隔天開盤買、固定抱 5 日的成績，不是清單或帳本的成績。訊號日 ' + b.tag_period.first_signal + ' 到 ' + b.tag_period.last_signal + '。勝率與平均每筆損益用折扣加滑價，已扣成本、逐筆平均；兩欄「多」未扣成本、逐日平均。「比同樣排名的股票多」才是標籤自己的貢獻：和同一天、平台排名也達到同樣門檻的股票比。兩次回測的標籤成績相同，因為標籤不用技術分數。';
+    byId.backtest.innerHTML = '<p class="t-headline">' + esc(headlineText(b)) + '</p>' +
+      folded('technical-runs', '回測對照表（兩次、兩本帳、逐年）', backtestTable(b) + note(esc(period))) +
+      folded('technical-tags', '標籤的成績', tagTable(b) + note(esc(tags))) +
+      folded('technical-sources', '回測的來源', note(esc(sourceText(b))));
   }
 
   async function loadSignals(mine, asked) {
@@ -222,7 +227,7 @@
   function stockHtml(d) {
     const lines = [];
     if (d.position) lines.push('折扣加滑價那本持有中（' + md(d.position.entry_date) + ' 進場，未扣成本報酬 ' + pct(d.position.return_pct) + '）：' + nextText(d.position, d.trade_date) + '。');
-    if (d.signal && d.signal.listed) lines.push('在 ' + md(d.signal_date) + ' 的候選清單，候補 ' + int(d.signal.buy_order) + '，綜合分數 ' + score(d.signal.rank_pct) + '。');
+    if (d.signal && d.signal.listed) lines.push('在 ' + md(d.signal_date) + ' 的候選清單，候補 ' + int(d.signal.buy_order) + '，綜合分數 ' + points(d.signal.rank_pct) + '。');
     const old = ['running', 'failed', 'stale'].includes(d.state) ? '清單是 ' + md(d.signal_date) + ' 的，不是最新一天。' : '';
     return '<h2>技術選股紀錄</h2><p class="sub">研究紀錄，不是投資建議。<a href="#technical">查看技術選股</a></p>' +
       (lines.length ? '<p class="t-stock-now">' + esc(lines.join('') + old) + '</p>' : '') + tradesHtml(d.trades);

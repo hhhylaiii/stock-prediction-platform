@@ -100,18 +100,19 @@ def test_the_record_shows_both_books_the_index_and_how_far_it_is(
     expect(live.locator(".t-progress")).to_have_text(
         f"第 3／60 個訊號日，從 {days[-3]} 起。還不到 60 天，數字不能下結論。"
     )
-    table = live.locator(".t-table").first
+    table = live.locator(".t-results")
     expect(table.locator("thead th")).to_have_text(["", "折扣加滑價", "全額", "大盤含息"])
     expect(table.locator("tbody tr").nth(0).locator("td")).to_have_text(["+5.0%", "+3.0%", "−5.0%"])
     expect(table.locator("tbody tr").nth(1).locator("td")).to_have_text(["−2.0%", "−3.0%", "−5.9%"])
-    expect(table).to_contain_text("1／4 檔")
-    expect(table).to_contain_text("−3.12%")
+    more = live.locator("#technical-live-more")
+    expect(more.locator(".t-more")).to_be_hidden()
+    more.locator("> summary").click()
+    expect(more.locator(".t-more")).to_contain_text("1／4 檔")
+    expect(more.locator(".t-more")).to_contain_text("−3.12%")
     for line in ("discounted", "full", "index"):
         expect(live.locator(f"path.line-{line}")).to_have_count(1)
-    live.locator("details.history summary").click()
-    expect(live.locator("details .t-table tbody tr").first).to_have_text(
-        f"{days[-1]}1.05001.03000.9500"
-    )
+    more.locator("details summary").click()
+    expect(more.locator("details tbody tr").first).to_have_text(f"{days[-1]}1.05001.03000.9500")
 
 
 def test_the_backtest_stands_apart_with_both_runs_and_its_warnings(
@@ -125,12 +126,15 @@ def test_the_backtest_stands_apart_with_both_runs_and_its_warnings(
         "折扣加滑價那本年化 +26.4%，最大回撤 −29.2%；同期大盤含息 +16.6%，最大回撤 −28.6%；"
         "2019、2023、2024 年輸給大盤。（第一次，兩次裡年化較低的那次）"
     )
+    expect(view.locator(".t-warning")).to_be_visible()
+    for part in ("runs", "tags", "sources"):
+        expect(page.locator(f"#technical-{part}")).not_to_have_attribute("open", "")
+        page.locator(f"#technical-{part} > summary").click()
     table = block.locator(".t-backtest")
     expect(table.locator("tbody tr").nth(0).locator("td")).to_have_text(
         ["+26.4%", "+34.6%", "+30.1%", "+38.5%", "+16.6%"]
     )
-    block.locator("summary", has_text="逐年報酬").click()
-    expect(block.locator(".t-years tbody tr").nth(3).locator("td")).to_have_text(
+    expect(table.locator("tbody tr").nth(5).locator("td")).to_have_text(
         ["+16.0%輸", "+22.9%輸", "+23.4%輸", "+30.6%", "+28.9%"]
     )
     tag = block.locator(".t-tagstats tbody tr").first
@@ -186,7 +190,7 @@ def test_each_candidate_shows_its_levels_and_which_pool_ranked_it(
     expect(first).to_contain_text("候補 1")
     expect(first.locator(".held")).to_have_text("持有中")
     expect(first).to_contain_text("急跌長黑")
-    expect(first.locator(".t-score")).to_have_text("95.0%")
+    expect(first.locator(".t-score")).to_have_text("綜合分數 95.0")
     expect(first.locator(".t-levels")).to_contain_text("104.00 −5.5%")
     expect(first.locator(".t-levels")).to_contain_text("122.00 +10.9%")
     expect(first.locator(".t-levels")).to_contain_text(f"95.00 {md(days[-20])}")
@@ -390,7 +394,7 @@ def test_the_stock_page_tells_the_holding_and_how_each_past_trade_left(
     expect(block.locator(".t-stock-now")).to_have_text(
         f"折扣加滑價那本持有中（{md(days[-2])} 進場，未扣成本報酬 +10.0%）："
         f"續抱，{md(after(trade))} 檢查。"
-        f"在 {md(days[-1])} 的候選清單，候補 1，綜合分數 95.0%。"
+        f"在 {md(days[-1])} 的候選清單，候補 1，綜合分數 95.0。"
     )
     rows = block.locator("tbody tr")
     expect(rows).to_have_count(2)
