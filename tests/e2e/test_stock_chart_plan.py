@@ -8,7 +8,7 @@ from django.utils import timezone
 from playwright.sync_api import Page, Route, expect
 from pytest_django.live_server_helper import LiveServer
 
-from apps.market.models import TradingCalendar
+from apps.market.models import DailyPrice, TradingCalendar
 from tests.api.conftest import add_bars, add_stock
 from tests.e2e.conftest import Seed
 from tests.e2e.test_holding_page import after
@@ -202,6 +202,14 @@ def test_a_held_stock_uses_its_entry_day_and_todays_levels(
     expect(page.locator("#tech-plan-note")).to_contain_text(
         f"持有中（折扣加滑價那本帳），{entered}"
     )
+    assert labels(page) == [
+        "停利參考 116.85（+24.2%）",
+        "壓力 104.50",
+        "進場 94.05",
+        "支撐 85.50",
+        "停損 82.65（−12.1%）",
+        "訊號日",
+    ]
 
 
 def test_a_pool_stock_off_the_list_only_gets_its_levels(
@@ -214,7 +222,9 @@ def test_a_pool_stock_off_the_list_only_gets_its_levels(
     expect(chart(page)).to_have_attribute("data-plan-kind", "levels")
     expect(chart(page)).to_have_attribute("data-plan-mark", "")
     assert list(steps(page)) == ["support"]
-    expect(page.locator("#tech-plan-note")).to_contain_text("只畫支撐與壓力")
+    expect(page.locator("#tech-plan-note")).to_contain_text(
+        "折扣加滑價那本帳也沒有持有，只畫支撐與壓力"
+    )
 
 
 def test_a_listed_stock_without_an_atr_keeps_its_entry_line(
@@ -447,9 +457,13 @@ def test_turning_a_phone_makes_room_for_the_longer_labels(
 @pytest.fixture
 def long_history(paid: tuple[date, ...]) -> tuple[date, ...]:
     """A stock with 260 weekday bars, enough to fill a phone at one pixel a bar."""
-    last = paid[-1]
-    days = [last - timedelta(days=n) for n in range(364)]
-    days = sorted(day for day in days if day.weekday() < 5)
+    return weekday_bars(paid[-1], 364)
+
+
+def weekday_bars(last: date, span: int) -> tuple[date, ...]:
+    """Bars at 100 on every weekday of the span, all open in the calendar."""
+    days = sorted(last - timedelta(days=n) for n in range(span))
+    days = [day for day in days if day.weekday() < 5]
     known = set(TradingCalendar.objects.values_list("date", flat=True))
     TradingCalendar.objects.bulk_create(
         TradingCalendar(date=day, is_trading_day=True) for day in days if day not in known
@@ -595,6 +609,116 @@ def test_switching_off_while_scrolled_back_holds_the_view_and_frees_the_room_lat
     expect(chart(page)).to_have_attribute("data-period", "week")
     expect(chart(page)).to_have_attribute("data-state", "ready")
     page.wait_for_function("__chart.getOffsetRightDistance() === 16")
+
+
+def test_the_room_comes_back_when_the_plan_was_off_on_the_way_to_the_latest_bar(
+    page: Page, live_server: LiveServer, long_history: tuple[date, ...]
+) -> None:
+    signal = {**signal_of(long_history), "base_factor": 1.0}
+    serve(page, answer(long_history, signal=signal), LONG)
+    open_plan(page, live_server, LONG)
+    expect(chart(page)).to_have_attribute("data-plan-kind", "listed")
+    drag_right(page, 400)
+    page.wait_for_function("__chart.getVisibleRange().to < __chart.getDataList().length")
+
+    page.locator("[data-plan=show]").uncheck()
+    page.locator("#tech-latest").click()
+    page.wait_for_function("__chart.getVisibleRange().to >= __chart.getDataList().length")
+    page.locator("[data-plan=show]").check()
+
+    expect(chart(page)).to_have_attribute("data-plan-kind", "listed")
+    assert_labels_beside_the_bars(page)
+
+
+def test_the_room_comes_back_when_a_phone_leaves_its_year(
+    page: Page, live_server: LiveServer, long_history: tuple[date, ...]
+) -> None:
+    page.set_viewport_size({"width": 390, "height": 844})
+    signal = {**signal_of(long_history), "base_factor": 1.0}
+    serve(page, answer(long_history, signal=signal), LONG)
+    open_plan(page, live_server, LONG)
+    expect(chart(page)).to_have_attribute("data-plan-kind", "listed")
+    full = page.evaluate("__chart.getOffsetRightDistance()")
+    page.locator("#tech-range [data-range='1y']").click()
+    expect(chart(page)).to_have_attribute("data-range", "1y")
+    assert page.evaluate("__chart.getOffsetRightDistance()") < full
+
+    page.locator("#tech-basis [data-basis=adjusted]").click()
+
+    expect(chart(page)).to_have_attribute("data-basis", "adjusted")
+    page.wait_for_function("room => __chart.getOffsetRightDistance() === room", arg=full)
+    assert_labels_beside_the_bars(page)
+
+
+def pay_dividend(days: tuple[date, ...]) -> None:
+    DailyPrice.objects.filter(stock_id=LONG, date__lt=days[-3]).update(adj_factor=EX_FACTOR)
+
+
+def test_the_lines_stay_on_their_bars_after_older_bars_load(
+    page: Page, live_server: LiveServer, paid: tuple[date, ...]
+) -> None:
+    days = weekday_bars(paid[-1], 1600)
+    pay_dividend(days)
+    serve(page, answer(days, signal=signal_of(days)), LONG)
+    open_plan(page, live_server, LONG)
+    expect(chart(page)).to_have_attribute("data-plan-kind", "listed")
+    first = page.evaluate("__chart.getDataList().length")
+    assert first < len(days)
+
+    page.evaluate("__chart.scrollToDataIndex(0)")
+    page.wait_for_function("count => __chart.getDataList().length > count", arg=first)
+    expect(chart(page)).to_have_attribute("data-state", "ready")
+    page.locator("#tech-latest").click()
+    page.wait_for_function("__chart.getVisibleRange().to >= __chart.getDataList().length")
+
+    assert_painted(page, "#00D000")
+
+
+def test_a_label_drops_its_price_while_the_newest_stretch_is_out_of_view(
+    page: Page, live_server: LiveServer, long_history: tuple[date, ...]
+) -> None:
+    pay_dividend(long_history)
+    signal = {**signal_of(long_history), "base_date": long_history[-12].isoformat()}
+    data = answer(long_history, signal=signal, signal_date=long_history[-12].isoformat())
+    serve(page, data, LONG)
+    open_plan(page, live_server, LONG)
+    expect(chart(page)).to_have_attribute("data-plan-kind", "listed")
+    assert "進場 95.00" in labels(page)
+
+    page.evaluate("__chart.scrollToDataIndex(__chart.getDataList().length - 5)")
+    page.wait_for_function("__chart.getVisibleRange().realTo <= __chart.getDataList().length - 3")
+
+    assert labels(page) == ["停利參考", "壓力", "進場", "支撐", "停損", "訊號日"]
+
+
+def test_an_answer_after_leaving_the_page_draws_nothing(
+    page: Page, live_server: LiveServer, paid: tuple[date, ...]
+) -> None:
+    held: list[Route] = []
+    errors: list[str] = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.route("**/technical", lambda route: held.append(route))
+    open_plan(page, live_server)
+    page.evaluate("""() => {
+      window.__drawn = 0;
+      for (const name of ['removeOverlay', 'createOverlay', 'getDataList']) {
+        const real = __chart[name];
+        __chart[name] = (...given) => { window.__drawn += 1; return real.apply(__chart, given); };
+      }
+    }""")
+    page.goto(f"{live_server.url}/#stock-0000")
+    expect(page.locator("#price-chart")).to_have_count(0)
+    page.evaluate("window.__drawn = 0")
+
+    body = json.dumps({"success": True, "data": answer(paid, signal=signal_of(paid)), "meta": {}})
+    assert held
+    for route in held:
+        with page.expect_response("**/technical"):
+            route.fulfill(content_type="application/json", body=body)
+    page.wait_for_timeout(200)
+
+    assert page.evaluate("window.__drawn") == 0
+    assert errors == []
 
 
 def test_a_holding_on_another_factor_is_not_drawn(
