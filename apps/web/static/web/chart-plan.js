@@ -5,7 +5,7 @@
   const GROUP = 'twp-plan';
   const RANGE_ID = 'plan-range';
   const NARROW = 480;
-  const ROOM = { wide: 136, narrow: 88 };
+  const ROOM = { wide: 136, narrow: 112 };
   const LABEL_STEP = 18;
   const MARK_RISE = 24;
   const LOOKS = {
@@ -90,7 +90,7 @@
     const labels = spread(shown.map(item => {
       const last = item.steps[item.steps.length - 1];
       const pct = item.line.pct !== null && right >= NARROW ? '（' + pctText(item.line.pct) + '）' : '';
-      const name = item.line.key === 'target' && right < NARROW ? '停利' : LOOKS[item.line.key].name;
+      const name = LOOKS[item.line.key].name;
       const newest = last === item.line.steps[item.line.steps.length - 1];
       return { y: area.y(last.value), token: LOOKS[item.line.key].token, text: newest ? name + ' ' + fmt(item.line.value, 2) + pct : name };
     }).filter(l => l.y >= 0 && l.y <= area.height), area.height);

@@ -390,7 +390,8 @@ def test_labels_never_overlap_and_fit_a_phone(
     heights = [f["attrs"]["y"] for f in figures]
     assert len(heights) == 5
     assert all(low - high >= 18 for high, low in pairwise(heights))
-    assert next(f["attrs"]["text"] for f in figures) == "停利 117.80"
+    assert next(f["attrs"]["text"] for f in figures) == "停利參考 117.80"
+    assert page.evaluate("__chart.getOffsetRightDistance()") == 112
 
 
 def test_labels_near_an_edge_stay_inside_and_apart(
