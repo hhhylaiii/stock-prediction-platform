@@ -81,7 +81,10 @@ def test_the_page_leads_with_the_record_then_the_holdings_then_the_candidates(
     view = page.locator("#view-technical")
     expect(view.locator("h1")).to_have_text("技術選股")
     expect(view.locator(".lead")).to_contain_text("研究紀錄，不是投資建議")
-    expect(view.locator(".section > h2")).to_have_text(["成績", "持有中", "候選清單"])
+    day, trade = md(days[-1]), md(after(days[-1]))
+    expect(view.locator(".section > h2")).to_have_text(
+        [f"下一個交易日：{day} 收盤的資料，{trade} 開盤用", "成績", "持有中", "候選清單"]
+    )
     expect(page.locator('[data-nav="technical"]')).to_have_attribute("aria-current", "page")
     expect(page.locator(".t-banner, .backfilled, .error")).to_have_count(0)
     expect(page.locator(".t-list-day")).to_have_text(
@@ -508,6 +511,8 @@ def answer(page: Page, **data: object) -> None:
         "scored_count": None,
         "backfilled": None,
         "model": None,
+        "plan": None,
+        "compared": None,
         "candidates": [],
         "holdings": [],
         "full_only": [],

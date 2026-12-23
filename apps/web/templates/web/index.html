@@ -18,6 +18,7 @@
 <script src="{% static 'web/chart-forecast-view.js' %}" defer></script>
 <script src="{% static 'web/chart.js' %}" defer></script>
 <script src="{% static 'web/technical-charts.js' %}" defer></script>
+<script src="{% static 'web/technical-next.js' %}" defer></script>
 <script src="{% static 'web/technical.js' %}" defer></script>
 <script src="{% static 'web/app.js' %}" defer></script>
 </head>
@@ -112,6 +113,8 @@
 <details class="rule t-rule"><summary class="muted small">規則</summary><p class="muted small">最多 10 個等額部位，隔天開盤在前 8 名裡買進沒持有的前 2 檔。進場價減 3 × ATR14 停損；每 5 個交易日檢查一次，綜合分數低於 90% 就在開盤賣；滿 20 個交易日一律賣。停利參考（進場價加 6 × ATR14）只畫線，不會自動賣。</p></details>
 <div class="controls"><div class="control"><label for="technical-date" class="muted small">清單的訊號日</label><input type="date" id="technical-date" class="t-date"><button type="button" class="ghost" id="technical-latest">最新</button></div><nav class="control" aria-label="跳到"><span class="muted small">跳到</span><button type="button" class="ghost" data-jump="technical-holdings-title">持有中</button><button type="button" class="ghost" data-jump="technical-candidates-title">候選清單</button></nav></div>
 <div id="technical-state"><p class="placeholder">載入中…</p></div>
+
+<div class="section" id="technical-next"></div>
 
 <div class="section">
 <h2>成績</h2>
