@@ -292,5 +292,11 @@
   el('technical-date').addEventListener('change', event => loadSignals(++token, event.target.value));
   el('technical-latest').addEventListener('click', () => { el('technical-date').value = ''; loadSignals(++token, ''); });
 
+  document.querySelectorAll('[data-jump]').forEach(button => button.addEventListener('click', () => {
+    const title = el(button.dataset.jump);
+    title.focus({ preventScroll: true });
+    title.scrollIntoView();
+  }));
+
   global.TwpTechnical = { load: load, stock: stock, runState: runState, saidOf: saidOf };
 })(window);

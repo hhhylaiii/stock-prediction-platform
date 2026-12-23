@@ -8,7 +8,7 @@ from pytest_django.live_server_helper import LiveServer
 
 from apps.etl.models import DataQualityLog
 from apps.market.calendar import TradingDays
-from apps.market.models import IndexDaily
+from apps.market.models import IndexDaily, TradingCalendar
 from apps.research.technical.tasks import FIT_CHECK, LIST_CHECK
 from tests.api.conftest import add_bars, add_stock
 from tests.e2e.conftest import XSS_NAME, Seed
@@ -264,6 +264,47 @@ def test_each_candidate_shows_its_levels_and_which_pool_ranked_it(
     expect(second).to_contain_text(f"{md(trade)} 買進的話，第一次檢查 {md(check)}。")
     expect(second).to_contain_text("沒有 K 線資料")
     expect(page.locator("#view-technical")).not_to_contain_text("風險報酬")
+
+
+def test_a_trade_day_closed_after_the_list_is_not_named_as_the_open(
+    page: Page, live_server: LiveServer, days: list[date]
+) -> None:
+    full_day(days)
+    listed = after(days[-1])
+    TradingCalendar.objects.filter(date=listed).update(is_trading_day=False)
+    actual = after(listed)
+
+    visit(page, live_server)
+
+    expect(page.locator(".t-list-day")).to_contain_text(f"{md(actual)} 開盤用")
+    expect(page.locator("#technical-holdings .t-next.sell").first).to_contain_text(
+        f"{md(actual)} 開盤賣"
+    )
+    expect(page.locator("#technical-candidates .t-card").nth(1)).to_contain_text(
+        f"{md(actual)} 買進的話"
+    )
+
+
+@pytest.mark.parametrize("width", [390, 1360])
+def test_the_jumps_bring_each_list_into_view_and_keep_the_page(
+    page: Page, live_server: LiveServer, days: list[date], width: int
+) -> None:
+    full_day(days)
+    page.set_viewport_size({"width": width, "height": 600})
+    visit(page, live_server)
+    jumps = page.get_by_role("navigation", name="跳到")
+    expect(jumps).to_be_in_viewport()
+
+    for name in ("持有中", "候選清單"):
+        heading = page.locator("#view-technical").get_by_role("heading", name=name)
+        page.evaluate("window.scrollTo(0, 0)")
+        expect(heading).not_to_be_in_viewport()
+
+        jumps.get_by_role("button", name=name).click()
+
+        expect(heading).to_be_in_viewport()
+        expect(heading).to_be_focused()
+        assert page.url.endswith("#technical")
 
 
 def test_picking_a_day_shows_that_day_and_latest_returns(
