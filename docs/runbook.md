@@ -198,6 +198,8 @@ docker compose logs -f worker
 - 和 H70/N30 比：`uv run python manage.py technical_report`，唯讀，在資料庫端就擋寫入，沒有任何選項。技術帳本讀已存的成交列；H70/N30 用 `prediction` 現存的排名分數，從同一個訊號日的現金 1.0 重新模擬，不是首頁那本 11/16 起的影子帳本。兩種成本口徑都印，折扣加滑價是主要的，滑價是買賣各差一個升降單位。
   - 每個口徑列出累積報酬、年化、最大回撤、年換手（一年都算 245 天）、賣出筆數、勝率、停損次數，和同期 `TAIEX_TR`；下面一行是每日淨報酬的差（技術減 H70/N30）的合計、平均、Newey-West t（lag 5）。
   - 不滿 60 個成交日時不印年化、年換手、t，只寫有幾天；60 是 prereg 第 6 節事先寫死的樣本長度。超過 60 天後先印前 60 天，再印到最近一天。
+  - 最後一段是技術分數與綜合分數的每日 rank IC（prereg 第 6 節第 3 點）。對照的報酬用技術模型自己的訓練目標（prereg 第 2 節第 2 點）：t+1 還原開盤買，t+6 起第一個能賣的還原開盤賣，最晚 t+11，仍賣不掉用那天收盤；只在當天已存的候選池裡、t+1 買得到的股票之間排名。prereg 沒寫對照哪個報酬，這是 2026-12-23 實作時、第一份清單出來之前補的定義，不是 prereg 原文。
+  - rank IC 只算 t+11 已經過了的訊號日，並印出天數；不滿 60 個這樣的訊號日不印平均值，滿了先印前 60 個，再印全部，所以比帳本晚約 11 個交易日才有數字。當天有分數又買得到的股票少於 30 檔就沒有 IC，「days with an IC」是實際算進平均的天數。
   - 印「`untradable_t1` … is not settled」時，等當晚的 label 重建完再跑。全額口徑的 H70/N30 和 `holding_sim --source prediction --start <第一個訊號日> --end <最後成交日>` 是同一次模擬；`holding_sim` 一年算 252 天，年化與換手要換算才會相同。
 - 回測檔 `apps/api/technical_backtest.json` 不手改。來源資料夾有變才用 `uv run python scripts/technical_backtest.py <第一次> <第二次>` 重建；雜湊不符、兩次的標籤統計不同或讀到 2025 年以後都會拒絕。
 - 上線後第一次每月重訓的早上要看記憶體：兩個任務和平台重訓共用同一個 worker 行程。2026-12-23 在正式 worker 旁另開容器量，可用記憶體在清單後是 76.3%、技術重訓後是 73.2%，離平台重訓的 70% 門檻只有約 3 個百分點，正式 worker 裡沒量過。看 `research_technical_fit` 之後那一列 `research_retrain` 的 `free_percent`（平台重訓開始時的實際數字）；如果當天只有 `research_retrain_deferred`，就是低於門檻而延後；worker log 有 `research retrain <D> deferred` 的，表示開始前曾低於門檻、重試才過。兩種都先回報，再改成在子行程裡跑技術重訓。平台重訓因此延後時，先用 `docker top stock-prediction-platform-worker-1 -o pid,rss,comm` 看 worker 行程占了多少（RSS 是 KB）：技術重訓會讓行程變大，之後幾個早上可能還占著。需要重啟 worker 時，由使用者決定並執行。
