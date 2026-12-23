@@ -4,7 +4,7 @@ from typing import Any
 import pytest
 from celery.exceptions import SoftTimeLimitExceeded
 
-from apps.etl.models import DataQualityLog
+from apps.etl.models import DataQualityLog, EtlRun
 from apps.market.calendar import TradingDays
 from apps.market.models import IndexDaily
 from apps.research import shadow, tasks
@@ -112,3 +112,25 @@ def test_the_predictions_and_the_h70_book_are_the_same_whatever_the_list_does(
     else:
         assert marker(BROKEN).detail["reason"] == reason
         assert not TechnicalBookDay.objects.filter(signal_date__gte=DAYS[BROKEN]).exists()
+
+
+def test_a_waiting_h70_book_holds_back_neither_the_morning_nor_the_retrain(
+    platform: list[str], at: Callable[..., None]
+) -> None:
+    """The second morning is missed and its session never lands; the third finishes all the same."""
+    at(FIRST)
+    tasks.STEPS["shadow"](DAYS[FIRST])
+    predictions = kept()[0]
+    EtlRun.objects.filter(dataset="daily_price").update(end_date=DAYS[FIRST])
+    at(FIRST + 2)
+    day = DAYS[FIRST + 2].isoformat()
+
+    done = tasks.step.apply(args=([], "shadow", tasks.MORNING_CHECK, day)).get()
+    tasks.finish(done, tasks.MORNING_CHECK, day, {})
+
+    shadowed = marker(FIRST + 2, shadow.SHADOW_CHECK)
+    assert shadowed.severity == Severity.WARNING
+    assert shadowed.detail["books"]["H70N30-C0"]["waiting"] == DAYS[FIRST].isoformat()
+    assert marker(FIRST + 2, tasks.MORNING_CHECK).severity == Severity.INFO
+    assert kept()[0] == predictions
+    assert platform == [day]
