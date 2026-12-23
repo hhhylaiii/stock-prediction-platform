@@ -307,6 +307,33 @@ def test_the_gap_is_daily_return_less_daily_return() -> None:
     assert np.isnan(apart["t"])
 
 
+def test_the_t_of_the_gap_weighs_five_lags_as_the_prereg_froze() -> None:
+    days = np.arange(60)
+    returns = 0.001 + 0.01 * np.sin(days / 4) + 0.004 * np.cos(days * 1.7)
+    lines = {
+        TECHNICAL: line_of([1.0, *np.cumprod(1 + returns)], [0.0] * 61, []),
+        H70: line_of([1.0] * 61, [0.0] * 61, []),
+    }
+    index = pd.Series(100.0, index=lines[H70].worth.index)
+    found = comparing.Comparison([], {"full": lines}, index)
+
+    weights = np.clip(1 - np.abs(days[:, None] - days) / 6, 0, None)
+    errors = returns - returns.mean()
+    by_hand = returns.sum() / np.sqrt(errors @ weights @ errors)
+
+    assert gap(found, "full", 60)["t"] == pytest.approx(by_hand)
+
+
+def test_a_missing_index_close_repeats_the_day_before_not_the_day_after() -> None:
+    days = [date(2027, 1, 1) + timedelta(days=n) for n in range(4)]
+    closes = pd.Series([100.0, 90.0, np.nan, 120.0], index=days)
+
+    line = index_line(comparing.Comparison(days, {}, closes), 3)
+
+    assert line is not None
+    assert line.worth.tolist() == pytest.approx([1.0, 0.9, 0.9, 1.2])
+
+
 def test_the_prereg_s_sixty_days_are_shown_apart_once_they_are_over() -> None:
     assert spans(1) == [1]
     assert spans(60) == [60]
@@ -390,6 +417,16 @@ def test_predictions_stored_after_a_quiet_day_change_nothing_but_holding_sim(
     assert printed("holding_sim", "--source", "prediction") != simulated
     said = f"on the signals of {market.days[SILENT]} H70/N30 trades nothing: H70N30-C0 recorded"
     assert before.count(said) == 2
+
+
+def test_each_span_names_only_its_own_quiet_days() -> None:
+    market, _ = lived(65, quiet=(SILENT, 59, 60, 62))
+    named = [str(market.days[at]) for at in (SILENT, 59, 60, 62)]
+
+    sample, whole = printed().split("64 trade days, ")
+
+    assert f"on the signals of {', '.join(named[:2])} H70/N30 trades nothing" in sample
+    assert f"on the signals of {', '.join(named)} H70/N30 trades nothing" in whole
 
 
 def test_a_quiet_signal_that_has_not_traded_yet_is_not_named() -> None:
