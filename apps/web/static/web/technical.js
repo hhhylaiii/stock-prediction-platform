@@ -68,11 +68,12 @@
   function runState(check, day) {
     const d = check.detail || {}, fit = check.check_name === 'research_technical_fit';
     if (check.severity === 'info') return ['', [runDone(d, fit)]];
-    const started = d.reason === 'started';
-    if (started && Date.parse(d.ends_by) >= Date.now()) return ['idle', ['執行中']];
+    if (d.reason === 'started') {
+      if (Date.parse(d.ends_by) >= Date.now()) return ['idle', ['執行中']];
+      return ['warn', ['執行中斷，沒有記下結果。' + (fit ? '新模型有沒有換上，看技術選股頁的模型訓練日。' : '清單有沒有寫成，看技術選股頁；下一次執行會更新這筆紀錄。')]];
+    }
     if (fit && FIT_ENDED[d.reason]) return ['warn', [FIT_ENDED[d.reason] + '，沿用舊模型。']];
-    const said = started ? FAILURES.interrupted : saidOf(d.reason, d.missing);
-    return ['warn', ['沒有完成：' + said + '。' + (fit ? '沿用舊模型，當月前 5 個交易日內會再試。' : stuckText(d.failed, day) + '下一個早上會再試。')]];
+    return ['warn', ['沒有完成：' + saidOf(d.reason, d.missing) + '。' + (fit ? '沿用舊模型，當月前 5 個交易日內會再試。' : stuckText(d.failed, day) + '下一個早上會再試。')]];
   }
 
   function stateText(d, asked) {

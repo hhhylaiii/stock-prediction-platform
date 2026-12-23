@@ -298,7 +298,14 @@ def test_a_failed_morning_keeps_the_last_list_and_never_prints_the_raw_error(
             "warning",
             {"reason": "started", "ends_by": "2026-01-01T08:00:00+08:00", "alerted": True},
             "warn",
-            "沒有完成：執行中斷。下一個早上會再試。",
+            "執行中斷，沒有記下結果。清單有沒有寫成，看技術選股頁；下一次執行會更新這筆紀錄。",
+        ),
+        (
+            FIT_CHECK,
+            "warning",
+            {"reason": "started", "ends_by": "2026-01-01T08:00:00+08:00"},
+            "warn",
+            "執行中斷，沒有記下結果。新模型有沒有換上，看技術選股頁的模型訓練日。",
         ),
         (
             LIST_CHECK,
