@@ -27,6 +27,8 @@ from tests.technical_rows import (
 
 pytestmark = pytest.mark.e2e
 
+LATER = "2999-01-01T08:00:00+08:00"
+CHECK_NAMES = {LIST_CHECK: "技術選股清單", FIT_CHECK: "技術分數模型重訓"}
 NAMES = {"9901": "甲一", "9902": "乙二", "9903": "丙三", "9904": XSS_NAME}
 
 
@@ -274,8 +276,9 @@ def test_a_failed_morning_keeps_the_last_list_and_never_prints_the_raw_error(
     visit(page, live_server)
 
     expect(page.locator(".t-banner.failed")).to_have_text(
-        f"{md(days[-1])} 的清單沒有寫成：跑太久，超過時間上限。卡在 {md(days[-2])} 的清單。"
-        f"下一個早上會再試。下面是上一份成功的清單"
+        f"{md(days[-1])} 的清單沒有寫成：跑太久，超過時間上限。"
+        f"補跑停在 {md(days[-2])}，那天寫成後才會接著寫後面的日子。"
+        "下一個早上會再試。下面是上一份成功的清單"
         f"（{md(days[-2])} 收盤後，{md(days[-1])} 開盤用）。"
     )
     expect(page.locator("#technical-holdings .t-card")).to_have_count(1)
@@ -283,6 +286,85 @@ def test_a_failed_morning_keeps_the_last_list_and_never_prints_the_raw_error(
     expect(page.locator("#model-checks")).to_contain_text("技術選股清單")
     expect(page.locator("#model-checks")).to_contain_text("技術分數模型重訓")
     expect(page.locator("body")).not_to_contain_text("/srv/x.py")
+
+
+@pytest.mark.parametrize(
+    ("check", "severity", "detail", "dot", "text"),
+    [
+        (LIST_CHECK, "warning", {"reason": "started", "ends_by": LATER}, "idle", "執行中"),
+        (FIT_CHECK, "warning", {"reason": "started", "ends_by": LATER}, "idle", "執行中"),
+        (
+            LIST_CHECK,
+            "warning",
+            {"reason": "started", "ends_by": "2026-01-01T08:00:00+08:00", "alerted": True},
+            "warn",
+            "沒有完成：執行中斷。下一個早上會再試。",
+        ),
+        (
+            LIST_CHECK,
+            "warning",
+            {"reason": "error", "failed": "2026-01-05", "error": "at /srv/x.py"},
+            "warn",
+            "沒有完成：發生未預期的錯誤。補跑停在 1/5，那天寫成後才會接著寫後面的日子；"
+            "可能是那天兩個市場的行情還沒到齊。下一個早上會再試。",
+        ),
+        (
+            LIST_CHECK,
+            "info",
+            {"notes": [{"pool": 1500, "scored": 1480}], "backfilled": True, "seconds": None},
+            "",
+            "完成，候選池 1,500 檔，有綜合分數 1,480 檔，開盤後才補記",
+        ),
+        (
+            LIST_CHECK,
+            "info",
+            {"notes": [{"pool": 500, "scored": 480}], "backfilled": False, "seconds": 41.26},
+            "",
+            "完成，候選池 500 檔，有綜合分數 480 檔，41.3 秒",
+        ),
+        (
+            FIT_CHECK,
+            "info",
+            {"first_signal": "2026-11-03", "seconds": 60.0},
+            "",
+            "完成，新模型從 2026-11-03 起使用，60.0 秒",
+        ),
+        (
+            FIT_CHECK,
+            "warning",
+            {"reason": "refused", "failed": "2026-01-05"},
+            "warn",
+            "新模型沒通過機械檢查，當月不再試，沿用舊模型。",
+        ),
+        (
+            FIT_CHECK,
+            "warning",
+            {"reason": "lock_busy", "failed": "2026-01-05"},
+            "warn",
+            "沒有完成：其他研究工作正在跑，這次讓開。沿用舊模型，當月前 5 個交易日內會再試。",
+        ),
+    ],
+)
+def test_the_model_page_says_how_a_technical_run_went(
+    page: Page,
+    live_server: LiveServer,
+    seeded: Seed,
+    check: str,
+    severity: str,
+    detail: dict[str, object],
+    dot: str,
+    text: str,
+) -> None:
+    DataQualityLog.objects.create(
+        date=seeded.last_session, check_name=check, severity=severity, detail=detail
+    )
+
+    page.goto(f"{live_server.url}/#models")
+
+    row = page.locator("#model-checks .check", has_text=CHECK_NAMES[check])
+    expect(row.locator(".muted.small")).to_have_text(text)
+    expect(row.locator("i")).to_have_class(dot)
+    expect(row).not_to_contain_text("/srv/x.py")
 
 
 def answer(page: Page, **data: object) -> None:

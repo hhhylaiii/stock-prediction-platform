@@ -16,11 +16,12 @@
     model_changed: '模型檔和紀錄不符',
     concurrent: '背景工作設定不是單一行程，拒絕執行',
     late: '輪到時已經太晚，沒有開始',
-    not_queued: '早上流程沒能排入清單工作',
+    not_queued: '早上流程沒能排入這項工作',
     error: '發生未預期的錯誤',
     interrupted: '執行中斷',
     morning: '早上流程沒跑完'
   };
+  const FIT_ENDED = { refused: '新模型沒通過機械檢查，當月不再試', skipped: '當月前 5 個交易日都沒完成，當月不再試' };
   const STEPS = { features: '特徵', recent_features: '近期特徵', labels: 'label', coverage: '特徵覆蓋率檢查', predict: '產出預測', monitor: '模型監控', shadow: '持有規則影子帳本', promote: '自動換模', rebuild: '研究資料重建', rebuild_covered: '研究資料重建' };
   const SELL_REASONS = { check: '檢查沒過', cap: '滿 20 日', stop: '碰到停損但當天賣不掉', delisted: '下市' };
   const EXIT_REASONS = { check: '檢查沒過', cap: '滿 20 日', stop: '停損', gap: '開盤跌破停損', delisted: '下市' };
@@ -41,8 +42,30 @@
   function failureText(d) {
     const said = FAILURES[d.reason] || FAILURES.error;
     const step = d.reason === 'morning' && d.failed_step ? '，停在「' + (STEPS[d.failed_step] || d.failed_step) + '」' : '';
-    const stuck = d.failed_on && d.failed_on !== d.expected_date ? '卡在 ' + md(d.failed_on) + ' 的清單。' : '';
-    return md(d.expected_date) + ' 的清單沒有寫成：' + said + step + '。' + stuck + '下一個早上會再試。';
+    return md(d.expected_date) + ' 的清單沒有寫成：' + said + step + '。' + stuckText(d.failed_on, d.expected_date, d.reason) + '下一個早上會再試。';
+  }
+
+  function stuckText(failed, day, reason) {
+    if (!failed || failed === day) return '';
+    return '補跑停在 ' + md(failed) + '，那天寫成後才會接著寫後面的日子' + (FAILURES[reason] && reason !== 'error' ? '' : '；可能是那天兩個市場的行情還沒到齊') + '。';
+  }
+
+  const took = d => typeof d.seconds === 'number' ? '，' + d.seconds.toFixed(1) + ' 秒' : '';
+
+  function runDone(d, fit) {
+    if (fit) return '完成' + (d.first_signal ? '，新模型從 ' + d.first_signal + ' 起使用' : '') + took(d);
+    const last = (d.notes || []).slice(-1)[0];
+    return '完成' + (last ? '，候選池 ' + int(last.pool) + ' 檔，有綜合分數 ' + int(last.scored) + ' 檔' : '') + (d.backfilled ? '，開盤後才補記' : '') + took(d);
+  }
+
+  function runState(check, day) {
+    const d = check.detail || {}, fit = check.check_name === 'research_technical_fit';
+    if (check.severity === 'info') return ['', [runDone(d, fit)]];
+    const started = d.reason === 'started';
+    if (started && Date.parse(d.ends_by) >= Date.now()) return ['idle', ['執行中']];
+    if (fit && FIT_ENDED[d.reason]) return ['warn', [FIT_ENDED[d.reason] + '，沿用舊模型。']];
+    const said = started ? FAILURES.interrupted : FAILURES[d.reason] || FAILURES.error;
+    return ['warn', ['沒有完成：' + said + '。' + (fit ? '沿用舊模型，當月前 5 個交易日內會再試。' : stuckText(d.failed, day, d.reason) + '下一個早上會再試。')]];
   }
 
   function stateText(d, asked) {
@@ -261,5 +284,5 @@
   el('technical-date').addEventListener('change', event => loadSignals(++token, event.target.value));
   el('technical-latest').addEventListener('click', () => { el('technical-date').value = ''; loadSignals(++token, ''); });
 
-  global.TwpTechnical = { load: load, stock: stock };
+  global.TwpTechnical = { load: load, stock: stock, runState: runState };
 })(window);

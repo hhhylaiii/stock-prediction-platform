@@ -1500,6 +1500,8 @@
       case 'research_rebuild': return [check.severity === 'info' ? '' : 'warn', [rebuildText(d), ...(leftDetail(d) ? [handNote] : [])]];
       case 'research_promote': return ['warn', ['失敗 ' + keyCount(d.failed) + '、完成 ' + sizeOf(d.done), ...Object.entries(d.failed || {}).map(([key, error]) => key + '：' + error)]];
       case 'research_shadow': return [check.severity === 'info' ? '' : 'warn', shadowLines(d) || [(SEVERITY[check.severity] || [check.severity])[0]]];
+      case 'research_technical':
+      case 'research_technical_fit': return window.TwpTechnical.runState(check, date);
       default: return [check.severity === 'info' ? '' : 'warn', [(SEVERITY[check.severity] || [check.severity])[0]]];
     }
   }
