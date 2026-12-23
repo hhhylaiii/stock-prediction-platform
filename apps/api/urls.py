@@ -12,6 +12,8 @@ from apps.api.stock_features import StockFeaturesView
 from apps.api.stock_history import StockHistoryView
 from apps.api.stock_predictions import StockPredictionsView
 from apps.api.stocks import StockDetailView, StockPricesView, StockSearchView
+from apps.api.technical import StockTechnicalView, TechnicalSignalsView
+from apps.api.technical_performance import TechnicalPerformanceView
 
 app_name = "api"
 
@@ -28,6 +30,7 @@ urlpatterns = [
     re_path(STOCK + r"/predictions$", StockPredictionsView.as_view(), name="stock-predictions"),
     re_path(STOCK + r"/features$", StockFeaturesView.as_view(), name="stock-features"),
     re_path(STOCK + r"/history$", StockHistoryView.as_view(), name="stock-history"),
+    re_path(STOCK + r"/technical$", StockTechnicalView.as_view(), name="stock-technical"),
     re_path(
         r"^indices/(?P<index_id>[A-Z_]{1,16})/closes$",
         IndexClosesView.as_view(),
@@ -37,6 +40,8 @@ urlpatterns = [
     path("predictions", PredictionListView.as_view(), name="predictions"),
     path("models", ModelListView.as_view(), name="models"),
     path("holding", HoldingView.as_view(), name="holding"),
+    path("technical/signals", TechnicalSignalsView.as_view(), name="technical-signals"),
+    path("technical/performance", TechnicalPerformanceView.as_view(), name="technical-performance"),
     path("models/ic-monthly", MonthlyIcView.as_view(), name="models-ic-monthly"),
     path("etl/runs", EtlRunListView.as_view(), name="etl-runs"),
     path("data-quality", DataQualityView.as_view(), name="data-quality"),
