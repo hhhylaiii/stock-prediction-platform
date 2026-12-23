@@ -96,7 +96,7 @@
     if (!d.signal_date) return banner;
     const model = d.model ? '；技術分數模型訓練到 ' + esc(d.model.trained_to) : '';
     return banner + '<p class="sub t-list-day">' + esc(d.signal_date) + ' 收盤後的清單，' + md(d.trade_date) + ' 開盤用。候選池 ' + int(d.pool_count) + ' 檔，有綜合分數 ' + int(d.scored_count) + ' 檔' + model + '。</p>' +
-      (d.backfilled ? note('這份清單是 ' + md(d.trade_date) + ' 開盤後才補記的，算法相同。', 'backfilled') : '');
+      (d.backfilled ? note('這份清單過了原訂的開盤時間才補記，算法相同。', 'backfilled') : '');
   }
 
   const nameHtml = row => '<a class="t-name" href="#stock-' + encodeURIComponent(row.stock_id) + '"><span class="muted">' + esc(row.stock_id) + '</span> ' + esc(row.name || '—') + '</a>';
@@ -291,6 +291,12 @@
 
   el('technical-date').addEventListener('change', event => loadSignals(++token, event.target.value));
   el('technical-latest').addEventListener('click', () => { el('technical-date').value = ''; loadSignals(++token, ''); });
+
+  document.querySelectorAll('[data-jump]').forEach(button => button.addEventListener('click', () => {
+    const title = el(button.dataset.jump);
+    title.focus({ preventScroll: true });
+    title.scrollIntoView();
+  }));
 
   global.TwpTechnical = { load: load, stock: stock, runState: runState, saidOf: saidOf };
 })(window);

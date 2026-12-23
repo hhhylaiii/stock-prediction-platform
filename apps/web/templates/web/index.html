@@ -110,7 +110,7 @@
 <h1>技術選股</h1>
 <p class="lead">研究紀錄，不是投資建議。每個交易日收盤後，把平台 5 日排名和技術分數合成一個綜合分數，依分數排出候選，再用兩本影子帳本照固定規則模擬買賣，沒有真的下單。</p>
 <details class="rule t-rule"><summary class="muted small">規則</summary><p class="muted small">最多 10 個等額部位，隔天開盤在前 8 名裡買進沒持有的前 2 檔。進場價減 3 × ATR14 停損；每 5 個交易日檢查一次，綜合分數低於 90% 就在開盤賣；滿 20 個交易日一律賣。停利參考（進場價加 6 × ATR14）只畫線，不會自動賣。</p></details>
-<div class="controls"><div class="control"><label for="technical-date" class="muted small">清單的訊號日</label><input type="date" id="technical-date" class="t-date"><button type="button" class="ghost" id="technical-latest">最新</button></div></div>
+<div class="controls"><div class="control"><label for="technical-date" class="muted small">清單的訊號日</label><input type="date" id="technical-date" class="t-date"><button type="button" class="ghost" id="technical-latest">最新</button></div><nav class="control" aria-label="跳到"><span class="muted small">跳到</span><button type="button" class="ghost" data-jump="technical-holdings-title">持有中</button><button type="button" class="ghost" data-jump="technical-candidates-title">候選清單</button></nav></div>
 <div id="technical-state"><p class="placeholder">載入中…</p></div>
 
 <div class="section">
@@ -124,13 +124,13 @@
 </div>
 
 <div class="section">
-<h2>持有中</h2>
+<h2 id="technical-holdings-title" tabindex="-1">持有中</h2>
 <p class="note">列的是折扣加滑價那本的持股。報酬還沒扣成本；價位已換算到最新一天的除權息基準。停損、停利參考用實際進場價算。除權息當天，收盤資料進來前還是除權息前的價位。</p>
 <div id="technical-holdings"></div>
 </div>
 
 <div class="section">
-<h2>候選清單</h2>
+<h2 id="technical-candidates-title" tabindex="-1">候選清單</h2>
 <p class="note">順序只是候補順序：隔天停牌或開盤漲停的會跳過，實際買了誰以成交紀錄為準。停損、停利參考用訊號日收盤估的，成交後改用實際進場價；停利參考只畫線，不會自動賣。支撐、壓力只用來看位置，不是買賣訊號。除權息當天，收盤資料進來前還是除權息前的價位。</p>
 <div id="technical-candidates"></div>
 </div>
