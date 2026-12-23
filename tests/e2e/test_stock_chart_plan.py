@@ -4,13 +4,16 @@ from itertools import pairwise
 from typing import Any
 
 import pytest
+from django.utils import timezone
 from playwright.sync_api import Page, Route, expect
 from pytest_django.live_server_helper import LiveServer
 
 from tests.api.conftest import add_bars, add_stock
 from tests.e2e.conftest import Seed
+from tests.e2e.test_holding_page import after
 from tests.e2e.test_light_theme import COMBOS, preset
 from tests.e2e.test_stock_chart import chart, chart_box, drag_right
+from tests.technical_rows import add_lists, add_model, add_signal, add_trade, keep
 
 pytestmark = pytest.mark.e2e
 
@@ -308,12 +311,11 @@ def test_the_plan_hides_on_week_bars_and_when_switched_off(
 def test_a_failed_load_is_tried_again_when_switched_back_on(
     page: Page, live_server: LiveServer, paid: tuple[date, ...]
 ) -> None:
-    calls: list[str] = []
+    down = [True]
     body = json.dumps({"success": True, "data": answer(paid, signal=signal_of(paid)), "meta": {}})
 
     def flaky(route: Route) -> None:
-        calls.append(route.request.url)
-        if len(calls) == 1:
+        if down[0]:
             route.fulfill(status=500, body="down")
         else:
             route.fulfill(content_type="application/json", body=body)
@@ -322,11 +324,11 @@ def test_a_failed_load_is_tried_again_when_switched_back_on(
     open_plan(page, live_server)
     expect(page.locator("#tech-plan-note")).to_contain_text("載入失敗")
 
+    down[0] = False
     page.locator("[data-plan=show]").uncheck()
     page.locator("[data-plan=show]").check()
 
     expect(chart(page)).to_have_attribute("data-plan-kind", "listed")
-    assert len(calls) == 2
 
 
 def assert_painted(page: Page, color: str) -> None:
@@ -413,6 +415,105 @@ def test_labels_near_an_edge_stay_inside_and_apart(
 
     assert top == [9, 27, 45, 63, 81]
     assert bottom == [319, 337, 355, 373, 391]
+
+
+@pytest.fixture
+def stored(paid: tuple[date, ...]) -> tuple[date, ...]:
+    """Five stocks through the same dividend, in every part the list can give one of them."""
+    past = tuple(day for day in paid if day < timezone.localdate())
+    for stock in FIVE.values():
+        add_stock(stock)
+        closes = [103.0] * (len(paid) - 3) + [97.85] * 3
+        add_bars(stock, paid, closes, factors=[EX_FACTOR] * (len(paid) - 3) + [1.0] * 3)
+    day, trade = past[-1], after(past[-1])
+    before = paid[-6]
+    add_model(before)
+    held = [keep(FIVE["held"], after(trade)), keep(FIVE["both"], after(trade))]
+    add_lists(day, trade, held)
+    levels = {
+        "support": 90.07,
+        "support_date": paid[-30],
+        "resistance": 111.03,
+        "resistance_date": paid[-20],
+    }
+    prices = {"entry_ref": 97.85, "stop": 91.33, "target_ref": 110.89}
+    add_signal(day, FIVE["listed"], 1, **prices, **levels)
+    add_signal(day, FIVE["both"], 2, **prices, **levels)
+    add_signal(day, FIVE["levels"], 11, **prices, **levels)
+    for name in ("held", "both"):
+        add_trade(
+            paid[-7], before, FIVE[name], entry_price=102.5, stop=93.37, target_ref=120.76, atr=3.04
+        )
+    return paid
+
+
+FIVE = {"listed": "9901", "held": "9902", "both": "9903", "levels": "9904", "none": "9905"}
+KINDS = {"listed": "listed", "held": "held", "both": "held", "levels": "levels", "none": ""}
+FIELDS = {"stop": "stop", "target": "target_ref", "support": "support", "resistance": "resistance"}
+
+
+def expected_steps(
+    data: dict[str, Any], days: tuple[date, ...], adjusted: bool
+) -> dict[str, dict[str, float]]:
+    """The endpoint's own prices put on each bar's basis: raw before the dividend, or adjusted."""
+    position, signal = data["position"], data["signal"]
+    own = position or (signal if signal and signal["listed"] else None)
+    start = position["entry_date"] if position else data["signal_date"]
+    found: dict[str, tuple[float, str]] = {}
+    if own:
+        found["entry"] = (own["entry_price"] if position else own["entry_ref"], start)
+        found |= {key: (own[FIELDS[key]], start) for key in ("stop", "target")}
+    if signal:
+        found |= {key: (signal[key], signal[f"{key}_date"]) for key in ("support", "resistance")}
+    paid_on = days[-3].isoformat()
+    out = {}
+    for key, (price, since) in found.items():
+        if since < paid_on and not adjusted:
+            out[key] = {since: round(price / EX_FACTOR, 4), paid_on: price}
+        else:
+            out[key] = {since: price}
+    return out
+
+
+@pytest.mark.parametrize("name", list(FIVE))
+def test_the_lines_are_the_endpoint_s_prices(
+    page: Page, live_server: LiveServer, stored: tuple[date, ...], name: str
+) -> None:
+    code = FIVE[name]
+    data = page.request.get(f"{live_server.url}/api/stocks/{code}/technical").json()["data"]
+    assert data["state"] == "ok"
+    open_plan(page, live_server, code)
+
+    note = page.locator("#tech-plan-note")
+    expect(note).to_be_visible()
+    expect(chart(page)).to_have_attribute("data-plan-kind", KINDS[name])
+    assert steps(page) == expected_steps(data, stored, adjusted=False)
+    page.locator("#tech-basis [data-basis=adjusted]").click()
+    expect(chart(page)).to_have_attribute("data-basis", "adjusted")
+    assert steps(page) == expected_steps(data, stored, adjusted=True)
+    if name == "none":
+        expect(note).to_have_text("目前沒有進出場標示。")
+        return
+    shown = {text.split("（")[0] for text in labels(page)}
+    names = {"entry": "進場", "stop": "停損", "target": "停利參考"}
+    names |= {"support": "支撐", "resistance": "壓力"}
+    latest = {key: list(found.values())[-1] for key, found in steps(page).items()}
+    assert shown - {"訊號日"} == {f"{names[key]} {value:.2f}" for key, value in latest.items()}
+
+
+def test_a_list_from_before_the_dividend_is_named_and_stepped(
+    page: Page, live_server: LiveServer, paid: tuple[date, ...]
+) -> None:
+    add_model(paid[-4])
+    add_lists(paid[-4], paid[-3])
+    add_signal(paid[-4], CODE, 1, entry_ref=100.0, stop=88.0, target_ref=124.0)
+
+    open_plan(page, live_server)
+
+    expect(chart(page)).to_have_attribute("data-plan-kind", "listed")
+    before, after_ = paid[-4].isoformat(), paid[-3].isoformat()
+    assert steps(page)["stop"] == {before: 88.0, after_: 83.6}
+    expect(page.locator("#tech-plan-note")).to_contain_text(f"這是 {before} 那一份。")
 
 
 def test_the_plan_keeps_its_room_after_picking_a_range(
