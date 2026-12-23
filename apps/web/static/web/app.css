@@ -239,3 +239,37 @@ footer .wrap{padding:24px 40px 40px;color:var(--ink-3);font-size:12px;border-top
 .history{margin-top:12px}
 .history summary{cursor:pointer;color:var(--model);font-size:13px;padding:0 8px}
 .qh-cols{grid-template-columns:120px 120px minmax(0,1fr)}
+.t-rule{margin-top:12px}
+.t-rule summary{cursor:pointer}
+.t-rule p{max-width:80ch}
+.t-sub{margin:14px 0 0;font-size:14px;font-weight:500}
+.t-banner{margin-top:16px;padding:12px 14px;border:1px solid var(--line-strong);border-left:3px solid var(--ink-3);border-radius:4px}
+.t-banner.failed,.t-banner.stale{border-left-color:var(--warn)}
+.t-cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,340px),1fr));gap:16px;margin-top:16px}
+.t-card{display:flex;flex-direction:column;gap:10px;min-width:0;padding:14px 16px;border:1px solid var(--line);border-radius:8px}
+.t-card header{display:flex;align-items:baseline;gap:6px 8px;flex-wrap:wrap}
+.t-card p{margin:0}
+.t-order{color:var(--ink-3);font-size:12px}
+.t-name{color:var(--ink);font-weight:500;text-decoration:none}
+.t-name:hover{text-decoration:underline}
+.t-tag{padding:1px 7px;border:1px solid var(--line-strong);border-radius:10px;color:var(--ink-2);font-size:12px;white-space:nowrap}
+.t-score{margin-left:auto;font-weight:500;font-size:16px}
+.t-next{font-size:13px}
+.t-next.sell{color:var(--warn)}
+.t-candles{display:block;width:100%;height:auto}
+.t-candles .bar:hover rect:first-of-type{fill:var(--svg-hl)}
+.t-nobars{padding:24px 0}
+.t-levels{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 16px;margin:0;font-size:13px}
+.t-levels div{display:flex;justify-content:space-between;gap:8px}
+.t-levels dt{display:inline-flex;align-items:center;gap:6px;color:var(--ink-2);white-space:nowrap}
+.t-levels dd{margin:0;text-align:right}
+.t-key{flex:none}
+.t-scores{font-size:12px}
+.t-date{height:32px;padding:0 8px;border:1px solid var(--line-strong);border-radius:4px;background:var(--surface);color:var(--ink);font-size:13px}
+.t-table{width:100%;margin-top:14px;border-collapse:collapse;font-size:13px}
+.t-table th,.t-table td{padding:8px;border-bottom:1px solid var(--line-soft);text-align:right;white-space:nowrap}
+.t-table th{color:var(--ink-2);font-weight:400}
+.t-table tr>:first-child{text-align:left}
+@media (max-width:640px){.top .nav{flex-wrap:wrap}.t-table th:first-child{white-space:normal}}
+#view-technical .note,#stock-technical .note{margin-left:0;margin-right:0;max-width:90ch}
+.t-stock-now{margin:12px 0 0}

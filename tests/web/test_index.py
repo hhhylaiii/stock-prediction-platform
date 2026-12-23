@@ -1,7 +1,7 @@
 import pytest
 from django.test import Client
 
-VIEWS = ("view-today", "view-stock", "view-models")
+VIEWS = ("view-today", "view-stock", "view-technical", "view-models")
 ASSETS = (
     "web/app.css",
     "web/api.js",
@@ -15,11 +15,13 @@ ASSETS = (
     "web/chart-theme.js",
     "web/chart.js",
     "web/prefs.js",
+    "web/technical-charts.js",
+    "web/technical.js",
     "web/vendor/klinecharts-10.1.1.min.js",
 )
 
 
-def test_index_serves_the_three_hash_routed_views(client: Client) -> None:
+def test_index_serves_the_four_hash_routed_views(client: Client) -> None:
     response = client.get("/")
 
     assert response.status_code == 200

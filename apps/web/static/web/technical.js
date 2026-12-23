@@ -1,0 +1,213 @@
+(function (global) {
+  'use strict';
+
+  const { esc } = global.TwpChartTheme;
+  const { LEVELS, swatch, candles, drawLines, has, md } = global.TwpTechnicalCharts;
+  const el = id => document.getElementById(id);
+  const byId = { state: el('technical-state'), live: el('technical-live'), holdings: el('technical-holdings'), candidates: el('technical-candidates') };
+  let token = 0;
+
+  const TAGS = { long_black: '急跌長黑', uptrend_pullback: '多頭回檔', volume_surge: '爆量上漲' };
+  const FAILURES = {
+    timeout: '跑太久，超過時間上限',
+    lock_busy: '其他研究工作正在跑，這次讓開',
+    model_missing: '模型檔不見了',
+    model_changed: '模型檔和紀錄不符',
+    concurrent: '背景工作設定不是單一行程，拒絕執行',
+    late: '輪到時已經太晚，沒有開始',
+    not_queued: '早上流程沒能排入清單工作',
+    error: '發生未預期的錯誤',
+    interrupted: '執行中斷',
+    morning: '早上流程沒跑完'
+  };
+  const STEPS = { features: '特徵', recent_features: '近期特徵', labels: 'label', coverage: '特徵覆蓋率檢查', predict: '產出預測', monitor: '模型監控', shadow: '持有規則影子帳本' };
+  const SELL_REASONS = { check: '檢查沒過', cap: '滿 20 日', stop: '碰到停損但當天賣不掉', delisted: '下市' };
+  const EXIT_REASONS = { check: '檢查沒過', cap: '滿 20 日', stop: '停損', gap: '開盤跌破停損', delisted: '下市' };
+  const BOOKS = [['discounted', '折扣加滑價'], ['full', '全額']];
+
+  const signOf = x => x > 0 ? '+' : x < 0 ? '−' : '';
+  const pct = (x, digits) => has(x) ? signOf(x) + Math.abs(x * 100).toFixed(digits === undefined ? 1 : digits) + '%' : '—';
+  const plain = (x, digits) => has(x) ? (x * 100).toFixed(digits === undefined ? 1 : digits) + '%' : '—';
+  const score = x => has(x) ? (Math.floor(Math.round(x * 1000000) / 1000) / 10).toFixed(1) + '%' : '—';
+  const price = x => has(x) ? x.toLocaleString('en-US', { minimumFractionDigits: x < 500 ? 2 : 0, maximumFractionDigits: 2 }) : '—';
+  const int = x => Number(x).toLocaleString('en-US');
+  const colored = x => !has(x) || x === 0 ? pct(x) : '<span style="color:var(--' + (x > 0 ? 'up' : 'down') + ')">' + pct(x) + '</span>';
+  const errorBox = err => '<div class="error" role="alert">' + esc(err && err.message ? err.message : '發生錯誤。') + '</div>';
+  const note = (text, cls) => '<p class="note' + (cls ? ' ' + cls : '') + '">' + text + '</p>';
+  const placeholder = text => '<p class="placeholder">' + text + '</p>';
+
+  function failureText(d) {
+    const said = FAILURES[d.reason] || FAILURES.error;
+    const step = d.reason === 'morning' && d.failed_step ? '，停在「' + (STEPS[d.failed_step] || d.failed_step) + '」' : '';
+    const stuck = d.failed_on && d.failed_on !== d.expected_date ? '卡在 ' + md(d.failed_on) + ' 的清單。' : '';
+    return md(d.expected_date) + ' 的清單沒有寫成：' + said + step + '。' + stuck + '下一個早上會再試。';
+  }
+
+  function stateText(d, asked) {
+    switch (d.state) {
+      case 'missing': return (asked ? md(asked) : '這天') + ' 沒有清單。';
+      case 'not_started': return d.starts_on ? '還沒開始：第一個訊號日是 ' + d.starts_on + '，那天的清單寫好後會出現在這裡。' : '還沒上線：技術分數的模型還沒建立。';
+      case 'empty': return md(d.signal_date) + (d.pool_count === 0 ? ' 沒有符合條件的候選股，' : ' 平台沒有 5 日預測，') + md(d.trade_date) + ' 不買也不檢查；停損與滿 20 日照常。';
+      case 'running': return md(d.expected_date) + ' 的清單還沒寫好，早上的工作完成後會更新。';
+      case 'failed': return failureText(d);
+      case 'stale': return d.reason === 'list_missing' ? md(d.expected_date) + ' 有完成紀錄，但找不到清單。' : md(d.expected_date) + ' 的清單過期未寫入，也沒有執行紀錄。';
+      default: return '';
+    }
+  }
+
+  function stateHtml(d, asked) {
+    const text = stateText(d, asked);
+    const old = ['running', 'failed', 'stale'].includes(d.state);
+    const shown = !old ? '' : d.signal_date ? '下面是上一份成功的清單（' + md(d.signal_date) + ' 收盤後，' + md(d.trade_date) + ' 開盤用）。' : '還沒有任何一份清單。';
+    const banner = text ? '<div class="t-banner ' + d.state + '" role="status">' + esc(text + shown) + '</div>' : '';
+    if (!d.signal_date) return banner;
+    const model = d.model ? '；技術分數模型訓練到 ' + esc(d.model.trained_to) : '';
+    return banner + '<p class="sub t-list-day">' + esc(d.signal_date) + ' 收盤後的清單，' + md(d.trade_date) + ' 開盤用。候選池 ' + int(d.pool_count) + ' 檔，有綜合分數 ' + int(d.scored_count) + ' 檔' + model + '。</p>' +
+      (d.backfilled ? note('這份清單是 ' + md(d.trade_date) + ' 開盤後才補記的，算法相同。', 'backfilled') : '');
+  }
+
+  const nameHtml = row => '<a class="t-name" href="#stock-' + encodeURIComponent(row.stock_id) + '"><span class="muted">' + esc(row.stock_id) + '</span> ' + esc(row.name || '—') + '</a>';
+  const tagsHtml = tags => (tags || []).map(tag => '<span class="t-tag">' + esc(TAGS[tag] || tag) + '</span>').join('');
+
+  function levelsHtml(row, labels, dates) {
+    return '<dl class="t-levels">' + LEVELS.filter(level => level[0] !== 'entry_price' || has(row.entry_price)).map(([field, label, color, dash]) => {
+      const day = dates && row[field + '_date'] ? '<span class="faint"> ' + md(row[field + '_date']) + '</span>' : '';
+      return '<div><dt>' + swatch(color, dash) + (labels[field] || label) + '</dt><dd>' + price(row[field]) + day + (has(row[field + '_pct']) ? ' <span class="faint">' + pct(row[field + '_pct']) + '</span>' : '') + '</dd></div>';
+    }).join('') + '</dl>';
+  }
+
+  function candidateHtml(row) {
+    const own = Object.assign({}, row, { target_ref_pct: row.target_pct });
+    return '<article class="t-card" data-stock="' + esc(row.stock_id) + '"><header><span class="t-order">候補 ' + int(row.buy_order) + '</span>' + nameHtml(row) + (row.held ? '<span class="t-tag held">持有中</span>' : '') + tagsHtml(row.tags) + '<span class="t-score">' + score(row.rank_pct) + '</span></header>' +
+      candles(row, row.stock_id) +
+      levelsHtml(own, {}, true) +
+      '<p class="t-scores faint">進場參考 ' + price(row.entry_ref) + '（' + md(row.base_date) + ' 收盤）。候選池內百分位：技術 ' + score(row.tech_pct) + '、平台 5 日 ' + score(row.platform_pct) + '；平台在全部可交易股票內 ' + score(row.platform_pct_universe) + '。</p></article>';
+  }
+
+  function nextText(row, tradeDate) {
+    if (row.next_action === 'sell') {
+      const since = row.sell_due_since ? '，' + md(row.sell_due_since) + ' 起待賣' : '';
+      return md(tradeDate) + ' 開盤賣：' + (SELL_REASONS[row.reason] || row.reason) + since;
+    }
+    const day = md(row.next_check_date);
+    if (row.next_check_kind === 'cap') return '續抱，' + day + ' 滿 20 日賣出';
+    return '續抱，' + (row.check_deferred ? '最早 ' + day + ' 檢查' : day + ' 檢查');
+  }
+
+  function holdingHtml(row, d) {
+    const last = row.last_exit_date ? '，最晚 ' + md(row.last_exit_date) + ' 賣出' : '';
+    return '<article class="t-card" data-stock="' + esc(row.stock_id) + '"><header>' + nameHtml(row) + (row.in_full ? '' : '<span class="t-tag only">全額那本沒有</span>') + tagsHtml(row.tags) + '<span class="t-score">' + colored(row.return_pct) + '</span></header>' +
+      '<p class="t-next' + (row.next_action === 'sell' ? ' sell' : '') + '">' + esc(nextText(row, d.trade_date)) + '</p>' +
+      candles(row, row.stock_id) + levelsHtml(row, {}, false) +
+      '<p class="t-scores faint">' + md(row.entry_date) + ' 進場，已過 ' + int(row.days_held) + ' 個交易日' + last + '。' + md(d.signal_date) + ' 收盤 ' + price(row.last_price) + '，綜合分數 ' + (has(row.rank_pct) ? score(row.rank_pct) : '不在候選池') + '。</p></article>';
+  }
+
+  function renderHoldings(d) {
+    const rows = d.holdings || [], only = d.full_only || [];
+    const extra = only.length ? note('全額那本另外持有：' + only.map(row => esc(row.stock_id + ' ' + (row.name || '—'))).join('、') + '。', 'full-only') : '';
+    byId.holdings.innerHTML = !d.signal_date ? placeholder('還沒有持有紀錄。') :
+      (rows.length ? '<div class="t-cards">' + rows.map(row => holdingHtml(row, d)).join('') + '</div>' : placeholder('目前沒有持有的股票。')) + extra;
+  }
+
+  function renderCandidates(d) {
+    const rows = d.candidates || [];
+    byId.candidates.innerHTML = rows.length ? '<div class="t-cards">' + rows.map(candidateHtml).join('') + '</div>' : placeholder(d.signal_date ? '這份清單沒有候選股。' : '還沒有清單。');
+  }
+
+  function liveTable(live) {
+    const cells = [['報酬', book => colored(book.return)], ['最大回撤', book => pct(book.max_drawdown)], ['一年換手率（一年 245 天）', book => has(book.turnover) ? book.turnover.toFixed(1) + ' 倍' : '—'], ['勝率（已出場）', book => has(book.closed) ? plain(book.win_rate) : '—'],
+      ['平均每筆損益（已扣成本）', book => pct(book.avg_net, 2)], ['已出場／還沒出場', book => has(book.closed) ? int(book.closed) + '／' + int(book.open) + ' 檔' : '—'], ['停損次數', book => has(book.stops) ? int(book.stops) : '—']];
+    const columns = [...BOOKS.map(([key, name]) => [name, live.books[key]]), ['大盤含息', live.index]];
+    return '<div class="scroll"><table class="t-table"><thead><tr><th></th>' + columns.map(([name]) => '<th>' + name + '</th>').join('') + '</tr></thead><tbody>' +
+      cells.map(([label, cell]) => '<tr><th>' + label + '</th>' + columns.map(([, book]) => '<td>' + cell(book) + '</td>').join('') + '</tr>').join('') + '</tbody></table></div>';
+  }
+
+  function dailyTable(days, series) {
+    return '<details class="history"><summary>每日淨值</summary><div class="scroll"><table class="t-table"><thead><tr><th>日期</th>' + series.map(line => '<th>' + line.name + '</th>').join('') + '</tr></thead><tbody>' +
+      days.map((day, i) => '<tr><th>' + day + '</th>' + series.map(line => '<td>' + (has(line.values[i]) ? line.values[i].toFixed(4) : '—') + '</td>').join('') + '</tr>').reverse().join('') + '</tbody></table></div></details>';
+  }
+
+  function renderLive(live) {
+    if (!live.start) { byId.live.innerHTML = placeholder('還沒有上線後的成績，從第一個訊號日開始累積。'); return; }
+    const days = live.index.points.map(point => point.date);
+    const series = [
+      { key: 'index', name: '大盤含息', color: 'var(--ink-3)', dash: '5 4', values: live.index.points.map(point => point.value) },
+      { key: 'full', name: '全額', color: 'var(--draw)', values: live.books.full.points.map(point => point.value) },
+      { key: 'discounted', name: '折扣加滑價', color: 'var(--model)', values: live.books.discounted.points.map(point => point.value) }
+    ];
+    const progress = '第 ' + int(live.signal_days) + '／' + int(live.target_days) + ' 個訊號日，從 ' + live.start + ' 起。' + (live.signal_days < live.target_days ? '還不到 ' + int(live.target_days) + ' 天，數字不能下結論。' : '');
+    const moved = days.length > 1;
+    byId.live.innerHTML = '<p class="sub t-progress">' + progress + '</p>' +
+      (moved ? '<div class="legend">' + series.slice().reverse().map(line => '<span>' + swatch(line.color, line.dash) + line.name + '</span>').join('') + '</div><div class="chart" id="technical-lines"></div>' : placeholder('還沒有成交日，下一個交易日收盤後開始有淨值。')) +
+      liveTable(live) + (moved ? dailyTable(days, series.slice().reverse()) : '');
+    if (moved) drawLines(el('technical-lines'), days, series);
+  }
+
+  async function loadSignals(mine, asked) {
+    try {
+      const { data } = await global.TwpApi.get('technical/signals', { date: asked });
+      if (mine !== token) return;
+      byId.state.innerHTML = stateHtml(data, asked);
+      renderHoldings(data);
+      renderCandidates(data);
+    } catch (err) {
+      if (mine !== token) return;
+      byId.state.innerHTML = errorBox(err);
+      byId.holdings.innerHTML = '';
+      byId.candidates.innerHTML = '';
+    }
+  }
+
+  async function loadPerformance(mine) {
+    try {
+      const { data } = await global.TwpApi.get('technical/performance');
+      if (mine === token) renderLive(data.live);
+    } catch (err) {
+      if (mine === token) byId.live.innerHTML = errorBox(err);
+    }
+  }
+
+  function exitText(trade) {
+    const why = EXIT_REASONS[trade.exit_reason] || trade.exit_reason;
+    if (trade.exit_reason === 'delisted') return '下市，依最後收盤價結算，沒有出場價';
+    return trade.waited > 0 ? '待賣 ' + int(trade.waited) + ' 個交易日後賣出（原因：' + why + '）' : why;
+  }
+
+  function tradesHtml(trades) {
+    if (!trades.length) return '';
+    const net = x => has(x) ? pct(x, 2) : '沒有買';
+    return '<div class="scroll"><table class="t-table"><thead><tr><th>進場</th><th>進場價</th><th>出場</th><th>出場價</th><th>出場原因</th><th>報酬（折扣加滑價）</th><th>報酬（全額）</th></tr></thead><tbody>' +
+      trades.map(t => '<tr><th>' + esc(t.entry_date) + '</th><td>' + price(t.entry_price) + '</td><td>' + esc(t.exit_date) + '</td><td>' + price(t.exit_price) + '</td><td>' + esc(exitText(t)) + '</td><td>' + net(t.net_discounted) + '</td><td>' + net(t.net_full) + '</td></tr>').join('') + '</tbody></table></div>' +
+      note('報酬已扣成本。進出場價是各自當天的原始價，中間差除權息、費用與滑價，不能直接相除。');
+  }
+
+  function stockHtml(d) {
+    const lines = [];
+    if (d.position) lines.push('折扣加滑價那本持有中（' + md(d.position.entry_date) + ' 進場，未扣成本報酬 ' + pct(d.position.return_pct) + '）：' + nextText(d.position, d.trade_date) + '。');
+    if (d.signal && d.signal.listed) lines.push('在 ' + md(d.signal_date) + ' 的候選清單，候補 ' + int(d.signal.buy_order) + '，綜合分數 ' + score(d.signal.rank_pct) + '。');
+    const old = ['running', 'failed', 'stale'].includes(d.state) ? '清單是 ' + md(d.signal_date) + ' 的，不是最新一天。' : '';
+    return '<h2>技術選股紀錄</h2><p class="sub">研究紀錄，不是投資建議。<a href="#technical">查看技術選股</a></p>' +
+      (lines.length ? '<p class="t-stock-now">' + esc(lines.join('') + old) + '</p>' : '') + tradesHtml(d.trades);
+  }
+
+  async function stock(host, code) {
+    try {
+      const { data } = await global.TwpApi.get('stocks/' + encodeURIComponent(code) + '/technical');
+      if (!host.isConnected || !(data.position || data.trades.length || (data.signal && data.signal.listed))) return;
+      host.innerHTML = stockHtml(data);
+      host.hidden = false;
+    } catch (err) {
+      if (host.isConnected) { host.innerHTML = '<h2>技術選股紀錄</h2>' + errorBox(err); host.hidden = false; }
+    }
+  }
+
+  function load() {
+    const mine = ++token;
+    return Promise.all([loadSignals(mine, el('technical-date').value), loadPerformance(mine)]);
+  }
+
+  el('technical-date').addEventListener('change', event => loadSignals(++token, event.target.value));
+  el('technical-latest').addEventListener('click', () => { el('technical-date').value = ''; loadSignals(++token, ''); });
+
+  global.TwpTechnical = { load: load, stock: stock };
+})(window);

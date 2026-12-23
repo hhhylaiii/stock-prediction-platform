@@ -251,7 +251,13 @@ def closed_trades(stock: str) -> list[Row]:
 def stock_parts(stock: str, shown: TechnicalBookDay | None, calendar: TradingDays) -> Row:
     """The latest list's row of one stock, whatever its place, and the main book's holding."""
     if shown is None:
-        return {"signal_date": None, "in_pool": False, "signal": None, "position": None}
+        return {
+            "signal_date": None,
+            "trade_date": None,
+            "in_pool": False,
+            "signal": None,
+            "position": None,
+        }
     day = shown.signal_date
     signal = TechnicalSignal.objects.filter(date=day, stock_id=stock).first()
     action = next((row for row in shown.actions or [] if row["stock_id"] == stock), None)
@@ -263,6 +269,7 @@ def stock_parts(stock: str, shown: TechnicalBookDay | None, calendar: TradingDay
         position = {"in_full": stock in full_holdings(day), **part}
     return {
         "signal_date": day,
+        "trade_date": shown.trade_date,
         "in_pool": signal is not None,
         "signal": None if signal is None else signal_part(signal, prices, action is not None),
         "position": position,

@@ -1,0 +1,378 @@
+import json
+from datetime import date
+
+import pytest
+from django.utils import timezone
+from playwright.sync_api import Page, Route, expect
+from pytest_django.live_server_helper import LiveServer
+
+from apps.etl.models import DataQualityLog
+from apps.research.technical.tasks import FIT_CHECK, LIST_CHECK
+from tests.api.conftest import add_bars, add_stock
+from tests.e2e.conftest import XSS_NAME, Seed
+from tests.e2e.test_holding_page import after, md
+from tests.holding_books import add_closes
+from tests.technical_rows import (
+    add_fills,
+    add_lists,
+    add_model,
+    add_signal,
+    add_trade,
+    keep,
+    left,
+    sell,
+)
+
+pytestmark = pytest.mark.e2e
+
+NAMES = {"9901": "甲一", "9902": "乙二", "9903": "丙三", "9904": XSS_NAME}
+
+
+@pytest.fixture
+def days(seeded: Seed) -> list[date]:
+    """The sessions before today; the last one is the day the page expects a list for."""
+    past = [day for day in seeded.sessions if day < timezone.localdate()]
+    for stock, name in NAMES.items():
+        add_stock(stock, name)
+        add_bars(stock, past, [100.0] * (len(past) - 1) + [110.0])
+    return past
+
+
+def full_day(days: list[date]) -> None:
+    """Three candidates, one of them held; four holdings of which two are sold at the open."""
+    day, trade = days[-1], after(days[-1])
+    add_model(days[-3])
+    add_lists(days[-3], days[-2])
+    add_lists(days[-2], day)
+    actions = [
+        keep("9901", after(trade)),
+        keep("9902", after(trade), check_deferred=True),
+        sell("9903", "stop", since=day),
+        sell("9904", "cap"),
+    ]
+    add_lists(day, trade, actions, full=[actions[0], keep("9905", trade)])
+    for stock in NAMES:
+        add_trade(days[-3], days[-2], stock)
+    levels = {"support": 95.0, "support_date": days[-20], "tags": ["long_black"]}
+    add_signal(day, "9901", 1, entry_ref=110.0, stop=104.0, target_ref=122.0, **levels)
+    add_signal(day, "9905", 2)
+    add_fills(days[-3], days[-2], main=0.98, full=0.97, traded=0.5)
+    add_fills(days[-2], day, main=1.05, full=1.03, traded=0.2)
+    add_closes({days[-3]: 20000.0, days[-2]: 20200.0, day: 19000.0})
+
+
+def visit(page: Page, live_server: LiveServer) -> None:
+    page.goto(f"{live_server.url}/#technical")
+    expect(page.locator("#view-technical")).to_be_visible()
+    expect(page.locator("#technical-live")).not_to_contain_text("載入中…")
+
+
+def test_the_page_leads_with_the_record_then_the_holdings_then_the_candidates(
+    page: Page, live_server: LiveServer, days: list[date]
+) -> None:
+    full_day(days)
+
+    visit(page, live_server)
+
+    view = page.locator("#view-technical")
+    expect(view.locator("h1")).to_have_text("技術選股")
+    expect(view.locator(".lead")).to_contain_text("研究紀錄，不是投資建議")
+    expect(view.locator(".section > h2")).to_have_text(["成績", "持有中", "候選清單"])
+    expect(page.locator('[data-nav="technical"]')).to_have_attribute("aria-current", "page")
+    expect(page.locator(".t-banner, .backfilled, .error")).to_have_count(0)
+    expect(page.locator(".t-list-day")).to_have_text(
+        f"{days[-1]} 收盤後的清單，{md(after(days[-1]))} 開盤用。候選池 500 檔，"
+        "有綜合分數 480 檔；技術分數模型訓練到 2026-09-15。"
+    )
+    for text in ("隔天停牌或開盤漲停的會跳過", "以成交紀錄為準", "不會自動賣", "還沒扣成本"):
+        expect(view).to_contain_text(text)
+
+
+def test_the_record_shows_both_books_the_index_and_how_far_it_is(
+    page: Page, live_server: LiveServer, days: list[date]
+) -> None:
+    full_day(days)
+    add_trade(days[-4], days[-3], "9905", **left(days[-2], "stop", net_discounted=-0.0312))
+
+    visit(page, live_server)
+
+    live = page.locator("#technical-live")
+    expect(live.locator(".t-progress")).to_have_text(
+        f"第 3／60 個訊號日，從 {days[-3]} 起。還不到 60 天，數字不能下結論。"
+    )
+    table = live.locator(".t-table").first
+    expect(table.locator("thead th")).to_have_text(["", "折扣加滑價", "全額", "大盤含息"])
+    expect(table.locator("tbody tr").nth(0).locator("td")).to_have_text(["+5.0%", "+3.0%", "−5.0%"])
+    expect(table.locator("tbody tr").nth(1).locator("td")).to_have_text(["−2.0%", "−3.0%", "−5.9%"])
+    expect(table).to_contain_text("1／4 檔")
+    expect(table).to_contain_text("−3.12%")
+    for line in ("discounted", "full", "index"):
+        expect(live.locator(f"path.line-{line}")).to_have_count(1)
+    live.locator("details.history summary").click()
+    expect(live.locator("details .t-table tbody tr").first).to_have_text(
+        f"{days[-1]}1.05001.03000.9500"
+    )
+
+
+def test_each_holding_says_what_the_next_open_does(
+    page: Page, live_server: LiveServer, days: list[date]
+) -> None:
+    full_day(days)
+    trade = md(after(days[-1]))
+    check = md(after(after(days[-1])))
+
+    visit(page, live_server)
+
+    holdings = page.locator("#technical-holdings")
+    expect(holdings.locator(".t-next")).to_have_text(
+        [
+            f"續抱，{check} 檢查",
+            f"續抱，最早 {check} 檢查",
+            f"{trade} 開盤賣：碰到停損但當天賣不掉，{md(days[-1])} 起待賣",
+            f"{trade} 開盤賣：滿 20 日",
+        ]
+    )
+    expect(holdings.locator(".t-card").nth(0)).to_contain_text("+10.0%")
+    expect(holdings.locator(".t-card").nth(0).locator(".only")).to_have_count(0)
+    expect(holdings.locator(".t-card").nth(1).locator(".only")).to_have_text("全額那本沒有")
+    expect(holdings.locator(".full-only")).to_have_text("全額那本另外持有：9905 —。")
+    expect(holdings.locator(".t-card").nth(0).locator("svg.t-candles .bar")).to_have_count(30)
+    expect(holdings.locator(".t-card").nth(0).locator("line.lv-entry_price")).to_have_count(1)
+    assert page.evaluate("window.__xss") is None
+
+
+def test_each_candidate_shows_its_levels_and_which_pool_ranked_it(
+    page: Page, live_server: LiveServer, days: list[date]
+) -> None:
+    full_day(days)
+
+    visit(page, live_server)
+
+    first = page.locator("#technical-candidates .t-card").first
+    expect(first).to_contain_text("候補 1")
+    expect(first.locator(".held")).to_have_text("持有中")
+    expect(first).to_contain_text("急跌長黑")
+    expect(first.locator(".t-score")).to_have_text("95.0%")
+    expect(first.locator(".t-levels")).to_contain_text("104.00 −5.5%")
+    expect(first.locator(".t-levels")).to_contain_text("122.00 +10.9%")
+    expect(first.locator(".t-levels")).to_contain_text(f"95.00 {md(days[-20])}")
+    expect(first).to_contain_text("平台在全部可交易股票內 97.0%")
+    expect(page.locator("#technical-candidates .t-card").nth(1)).to_contain_text("沒有 K 線資料")
+    expect(page.locator("#view-technical")).not_to_contain_text("風險報酬")
+
+
+def test_picking_a_day_shows_that_day_and_latest_returns(
+    page: Page, live_server: LiveServer, days: list[date]
+) -> None:
+    full_day(days)
+    visit(page, live_server)
+    gone = days[-10]
+
+    page.locator("#technical-date").fill(days[-2].isoformat())
+    expect(page.locator(".t-list-day")).to_contain_text(days[-2].isoformat())
+    expect(page.locator("#technical-holdings")).to_contain_text("目前沒有持有的股票")
+
+    page.locator("#technical-date").fill(gone.isoformat())
+    expect(page.locator(".t-banner")).to_have_text(f"{md(gone)} 沒有清單。")
+
+    page.locator("#technical-latest").click()
+    expect(page.locator(".t-list-day")).to_contain_text(days[-1].isoformat())
+    expect(page.locator(".t-banner")).to_have_count(0)
+
+
+def test_before_the_first_signal_day_the_page_says_it_has_not_started(
+    page: Page, live_server: LiveServer, days: list[date]
+) -> None:
+    visit(page, live_server)
+
+    expect(page.locator(".t-banner")).to_have_text("還沒上線：技術分數的模型還沒建立。")
+    expect(page.locator("#technical-live")).to_contain_text("還沒有上線後的成績")
+
+    first = after(after(days[-1]))
+    add_model(first)
+    page.reload()
+    expect(page.locator(".t-banner")).to_contain_text(f"第一個訊號日是 {first}")
+
+
+def test_a_failed_morning_keeps_the_last_list_and_never_prints_the_raw_error(
+    page: Page, live_server: LiveServer, days: list[date]
+) -> None:
+    add_model(days[-3])
+    add_lists(days[-2], days[-1], [keep("9901", after(days[-1]))])
+    add_trade(days[-4], days[-3], "9901")
+    for check in (LIST_CHECK, FIT_CHECK):
+        DataQualityLog.objects.create(
+            date=days[-1],
+            check_name=check,
+            severity="warning",
+            detail={"reason": "timeout", "failed": days[-2].isoformat(), "error": "at /srv/x.py"},
+        )
+
+    visit(page, live_server)
+
+    expect(page.locator(".t-banner.failed")).to_have_text(
+        f"{md(days[-1])} 的清單沒有寫成：跑太久，超過時間上限。卡在 {md(days[-2])} 的清單。"
+        f"下一個早上會再試。下面是上一份成功的清單"
+        f"（{md(days[-2])} 收盤後，{md(days[-1])} 開盤用）。"
+    )
+    expect(page.locator("#technical-holdings .t-card")).to_have_count(1)
+    page.goto(f"{live_server.url}/#models")
+    expect(page.locator("#model-checks")).to_contain_text("技術選股清單")
+    expect(page.locator("#model-checks")).to_contain_text("技術分數模型重訓")
+    expect(page.locator("body")).not_to_contain_text("/srv/x.py")
+
+
+def answer(page: Page, **data: object) -> None:
+    """Serve the signals endpoint from the given fields over an empty not-started day."""
+    base: dict[str, object] = {
+        "state": "ok",
+        "reason": None,
+        "failed_on": None,
+        "failed_step": None,
+        "expected_date": "2026-10-30",
+        "starts_on": "2026-10-01",
+        "signal_date": None,
+        "trade_date": None,
+        "pool_count": None,
+        "scored_count": None,
+        "backfilled": None,
+        "model": None,
+        "candidates": [],
+        "holdings": [],
+        "full_only": [],
+    }
+
+    def fulfil(route: Route) -> None:
+        body = {"success": True, "data": {**base, **data}, "error": None, "meta": {}}
+        route.fulfill(status=200, content_type="application/json", body=json.dumps(body))
+
+    page.route("**/api/technical/signals*", fulfil)
+
+
+LISTED = {
+    "signal_date": "2026-10-30",
+    "trade_date": "2026-11-02",
+    "pool_count": 570,
+    "scored_count": 0,
+    "backfilled": False,
+}
+
+
+@pytest.mark.parametrize(
+    ("data", "text"),
+    [
+        (
+            {"state": "empty", **LISTED},
+            "10/30 平台沒有 5 日預測，11/2 不買也不檢查；停損與滿 20 日照常。",
+        ),
+        (
+            {"state": "empty", **LISTED, "pool_count": 0},
+            "10/30 沒有符合條件的候選股，11/2 不買也不檢查；停損與滿 20 日照常。",
+        ),
+        (
+            {"state": "running", "reason": "started"},
+            "10/30 的清單還沒寫好，早上的工作完成後會更新。還沒有任何一份清單。",
+        ),
+        (
+            {"state": "failed", "reason": "morning", "failed_step": "predict"},
+            "10/30 的清單沒有寫成：早上流程沒跑完，停在「產出預測」。"
+            "下一個早上會再試。還沒有任何一份清單。",
+        ),
+        (
+            {"state": "failed", "reason": "late", "failed_on": "2026-10-30"},
+            "10/30 的清單沒有寫成：輪到時已經太晚，沒有開始。"
+            "下一個早上會再試。還沒有任何一份清單。",
+        ),
+        (
+            {"state": "failed", "reason": "never_seen"},
+            "10/30 的清單沒有寫成：發生未預期的錯誤。下一個早上會再試。還沒有任何一份清單。",
+        ),
+        (
+            {"state": "stale"},
+            "10/30 的清單過期未寫入，也沒有執行紀錄。還沒有任何一份清單。",
+        ),
+        (
+            {"state": "stale", "reason": "list_missing"},
+            "10/30 有完成紀錄，但找不到清單。還沒有任何一份清單。",
+        ),
+    ],
+)
+def test_each_state_says_its_own_words(
+    page: Page, live_server: LiveServer, seeded: Seed, data: dict[str, object], text: str
+) -> None:
+    answer(page, **data)
+
+    visit(page, live_server)
+
+    expect(page.locator(".t-banner")).to_have_text(text)
+
+
+def test_a_backfilled_list_says_so(page: Page, live_server: LiveServer, seeded: Seed) -> None:
+    answer(page, **{**LISTED, "backfilled": True, "scored_count": 480})
+
+    visit(page, live_server)
+
+    expect(page.locator(".backfilled")).to_have_text("這份清單是 11/2 開盤後才補記的，算法相同。")
+
+
+def test_a_failed_read_shows_an_error_and_keeps_the_record(
+    page: Page, live_server: LiveServer, days: list[date]
+) -> None:
+    full_day(days)
+    page.route("**/api/technical/signals*", lambda route: route.abort())
+
+    visit(page, live_server)
+
+    expect(page.locator("#technical-state .error")).to_have_text("無法連線到伺服器。")
+    expect(page.locator("#technical-live .t-table").first).to_be_visible()
+
+
+def test_the_page_fits_a_phone_without_a_sideways_scroll(
+    page: Page, live_server: LiveServer, days: list[date]
+) -> None:
+    full_day(days)
+    page.set_viewport_size({"width": 390, "height": 844})
+
+    visit(page, live_server)
+
+    expect(page.locator("#technical-holdings .t-card")).to_have_count(4)
+    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+
+
+def test_the_stock_page_tells_the_holding_and_how_each_past_trade_left(
+    page: Page, live_server: LiveServer, days: list[date]
+) -> None:
+    full_day(days)
+    net = {"net_discounted": -0.0712, "net_full": None}
+    add_trade(
+        days[-9], days[-8], "9901", spent_full=None, **left(days[-6], "stop", waited=2, **net)
+    )
+    add_trade(days[-15], days[-14], "9901", **left(days[-12], "delisted", exit_price=None))
+
+    page.goto(f"{live_server.url}/#stock-9901")
+
+    block = page.locator("#stock-technical")
+    trade = after(days[-1])
+    expect(block.locator(".t-stock-now")).to_have_text(
+        f"折扣加滑價那本持有中（{md(days[-2])} 進場，未扣成本報酬 +10.0%）："
+        f"續抱，{md(after(trade))} 檢查。"
+        f"在 {md(days[-1])} 的候選清單，候補 1，綜合分數 95.0%。"
+    )
+    rows = block.locator("tbody tr")
+    expect(rows).to_have_count(2)
+    expect(rows.nth(0)).to_contain_text("待賣 2 個交易日後賣出（原因：停損）")
+    expect(rows.nth(0).locator("td").nth(4)).to_have_text("−7.12%")
+    expect(rows.nth(0).locator("td").nth(5)).to_have_text("沒有買")
+    expect(rows.nth(1)).to_contain_text("下市，依最後收盤價結算，沒有出場價")
+    expect(rows.nth(1).locator("td").nth(2)).to_have_text("—")
+    expect(block).to_contain_text("不能直接相除")
+
+
+def test_a_stock_the_list_never_touched_has_no_block(
+    page: Page, live_server: LiveServer, days: list[date]
+) -> None:
+    with page.expect_response("**/api/stocks/9902/technical"):
+        page.goto(f"{live_server.url}/#stock-9902")
+
+    expect(page.locator("#history")).to_be_visible()
+    expect(page.locator("#stock-technical")).to_be_hidden()
