@@ -1,6 +1,6 @@
 """Trading-session windows for the API, always through the trading calendar (SPEC §8.7)."""
 
-from datetime import date
+from datetime import date, timedelta
 
 from django.utils import timezone
 from rest_framework.exceptions import APIException
@@ -34,6 +34,17 @@ def latest_session(calendar: TradingDays) -> date:
         raise CalendarOutdated(f"今天 {today} 晚於交易日曆最後一天 {calendar.end}。")
     try:
         return calendar.latest_on_or_before(today)
+    except OutsideCalendarError as exc:
+        raise CalendarUnavailable() from exc
+
+
+def previous_session(calendar: TradingDays) -> date:
+    """The last session before today in Asia/Taipei: the one this morning's jobs work on."""
+    today = timezone.localdate()
+    if today > calendar.end:
+        raise CalendarOutdated(f"今天 {today} 晚於交易日曆最後一天 {calendar.end}。")
+    try:
+        return calendar.latest_on_or_before(today - timedelta(days=1))
     except OutsideCalendarError as exc:
         raise CalendarUnavailable() from exc
 

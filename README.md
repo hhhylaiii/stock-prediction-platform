@@ -16,12 +16,13 @@ uv run python manage.py runserver
 
 Open <http://127.0.0.1:8000/>. `.env` is loaded automatically, `DATABASE_URL` defaults to the local `twp` database, and features, models and the prediction cache go to `artifacts/` by default. On first use run `cp .env.example .env`; backfilling data requires `FINMIND_API_TOKEN`.
 
-The UI is a single page with three views, switched by the `#` fragment of the URL:
+The UI is a single page with four views, switched by the `#` fragment of the URL:
 
 | View | URL | Content | Data needed |
 | --- | --- | --- | --- |
 | Today's predictions (今日預測) | `/#today` | Market-wide 5-day and 20-day rankings and predicted returns, the 20-day 80% price interval and the probability that the 20-day return beats the market (the TAIEX total return index, dividends included) by more than 5 percentage points; on 5 days, the holding rule's list (H70/N30, a research record of a shadow book, not investment advice) with its book value against the market; supports search, a watchlist-only filter and sorting by a column header | A live model |
 | Stock (個股) | `/#stock-2330` | Candlestick or closing-price chart, how this prediction came about (feature contributions), past predictions against actual outcomes | Prices; the prediction blocks need a live model |
+| Technical list (技術選股) | `/#technical` | The technical list's candidates and holdings, its two shadow books since they went live and the backtest beside them (a research record, not investment advice) | The technical model, frozen once by hand |
 | Models and data (模型與資料) | `/#models` | The live models, monthly rank IC against the baseline, today's data updates, data-quality and model-output checks, the data correction log | ETL records; the model blocks need a live model |
 
 Until a model is live, the prediction blocks show 「預測資料尚未產出」 ("predictions have not been produced yet") while the candlestick chart, ETL records and quality checks are shown as usual; a model goes live only after its holdout verdict passes, or after the user releases a verdict that fell short. What each page notes about missing, released or force-swapped models, the 80% interval and the dividend-adjusted prices, and the API fields behind each note, are in [docs/api.md](docs/api.md).
@@ -55,7 +56,7 @@ Run `uv run python manage.py <command> -h` for the full options of any command.
 | After-the-fact monitoring | `monitor --date 2026-11-06` |
 | Phase 5 acceptance report | `phase5_report --out <dir>` |
 
-Every API endpoint is a read-only GET and responds with `{"success", "data", "error", "meta"}`: `/api/status`, `/api/predictions` (`?ordering=` sorts by a shown column; see [docs/api.md](docs/api.md)), `/api/stocks?q=<code or name>` (at most 20 results), `/api/stocks/<code>` (plus `/prices`, `/bars`, `/chips`, `/holders`, `/events`, `/predictions`, `/features`, `/history`), `/api/models`, `/api/models/ic-monthly`, `/api/holding` (the holding rule's main book; see [docs/api.md](docs/api.md)), `/api/indices/<TAIEX or TPEX>/closes`, `/api/etl/runs`, `/api/data-quality` (plus `/corrections`).
+Every API endpoint is a read-only GET and responds with `{"success", "data", "error", "meta"}`: `/api/status`, `/api/predictions` (`?ordering=` sorts by a shown column; see [docs/api.md](docs/api.md)), `/api/stocks?q=<code or name>` (at most 20 results), `/api/stocks/<code>` (plus `/prices`, `/bars`, `/chips`, `/holders`, `/events`, `/predictions`, `/features`, `/history`, `/technical`), `/api/models`, `/api/models/ic-monthly`, `/api/holding` (the holding rule's main book; see [docs/api.md](docs/api.md)), `/api/technical/signals` and `/api/technical/performance` (the technical list and its two books), `/api/indices/<TAIEX or TPEX>/closes`, `/api/etl/runs`, `/api/data-quality` (plus `/corrections`).
 
 ## Layout
 

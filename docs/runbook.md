@@ -194,6 +194,8 @@ docker compose logs -f worker
 - `reason` 是 `started`：跑到一半。過了 `ends_by` 還是 `started` 就是 worker 被砍掉，不會自己完成；下一次任務開始時補發一次告警（`detail` 加上 `alerted`），補好那天之後換成 info；那天其實已經寫完、只差記錄的，由下一次任務直接換成 info（`seconds` 是 null）。下一次任務是下一個訊號日的早上，所以週六寫完才中斷的，要到週二早上才會換。
 - 每月重訓：每月前 5 個交易日裡，當月還沒有新模型就排 `research.technical_fit(D)`，06:00 到 08:30（`RESEARCH_TECHNICAL_FIT_BEFORE`）之間才開始，訓練到 D、下一個訊號日起使用，D 自己的清單仍用舊模型。只做機械檢查，不看績效；沒過（`refused`）當月不再試，其他失敗下一個早上再試，都沿用舊模型。結果在 `research_technical_fit`；前 5 個交易日都沒完成時記一列 `skipped`，要的話手動跑 `technical_fit`。
 - 兩個任務的軟、硬上限各是 480、600 秒（`RESEARCH_TECHNICAL_*`、`RESEARCH_TECHNICAL_FIT_*`）。
+- 看結果：頁面 `#technical`，API 是 `/api/technical/signals`、`/api/technical/performance`、`/api/stocks/<代號>/technical`。頁面寫「沒有寫成」時照上面的代碼查 `data_quality_log`，原始錯誤只在那裡，API 不回傳。成交日 08:45 加硬上限（預設 08:55）過後還沒有任何紀錄，頁面會顯示過期。
+- 回測檔 `apps/api/technical_backtest.json` 不手改。來源資料夾有變才用 `uv run python scripts/technical_backtest.py <第一次> <第二次>` 重建；雜湊不符、兩次的標籤統計不同或讀到 2025 年以後都會拒絕。
 - 上線後第一次每月重訓的早上要看記憶體：兩個任務和平台重訓共用同一個 worker 行程。2026-12-23 在正式 worker 旁另開容器量，可用記憶體在清單後是 76.3%、技術重訓後是 73.2%，離平台重訓的 70% 門檻只有約 3 個百分點，正式 worker 裡沒量過。看 `research_technical_fit` 之後那一列 `research_retrain` 的 `free_percent`（平台重訓開始時的實際數字）；如果當天只有 `research_retrain_deferred`，就是低於門檻而延後；worker log 有 `research retrain <D> deferred` 的，表示開始前曾低於門檻、重試才過。兩種都先回報，再改成在子行程裡跑技術重訓。平台重訓因此延後時，先用 `docker top stock-prediction-platform-worker-1 -o pid,rss,comm` 看 worker 行程占了多少（RSS 是 KB）：技術重訓會讓行程變大，之後幾個早上可能還占著。需要重啟 worker 時，由使用者決定並執行。
 
 ### 線上特徵覆蓋率檢查

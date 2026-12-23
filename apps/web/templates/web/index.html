@@ -16,6 +16,8 @@
 <script src="{% static 'web/chart-indicators.js' %}" defer></script>
 <script src="{% static 'web/chart-forecast-view.js' %}" defer></script>
 <script src="{% static 'web/chart.js' %}" defer></script>
+<script src="{% static 'web/technical-charts.js' %}" defer></script>
+<script src="{% static 'web/technical.js' %}" defer></script>
 <script src="{% static 'web/app.js' %}" defer></script>
 </head>
 <body>
@@ -26,6 +28,7 @@
 <nav class="nav" aria-label="主選單">
 <a href="#today" data-nav="today">今日預測</a>
 <a href="#stock-2330" data-nav="stock">個股</a>
+<a href="#technical" data-nav="technical">技術選股</a>
 <a href="#models" data-nav="models">模型與資料</a>
 </nav>
 <div class="status" id="status" aria-live="polite"><span>載入中…</span></div>
@@ -101,6 +104,36 @@
 </section>
 
 <section class="view" id="view-stock" hidden></section>
+
+<section class="view" id="view-technical" hidden>
+<h1>技術選股</h1>
+<p class="lead">研究紀錄，不是投資建議。每個交易日收盤後，把平台 5 日排名和技術分數合成一個綜合分數，依分數排出候選，再用兩本影子帳本照固定規則模擬買賣，沒有真的下單。</p>
+<details class="rule t-rule"><summary class="muted small">規則</summary><p class="muted small">最多 10 個等額部位，隔天開盤在前 8 名裡買進沒持有的前 2 檔。進場價減 3 × ATR14 停損；每 5 個交易日檢查一次，綜合分數低於 90% 就在開盤賣；滿 20 個交易日一律賣。停利參考（進場價加 6 × ATR14）只畫線，不會自動賣。</p></details>
+<div class="controls"><div class="control"><label for="technical-date" class="muted small">清單的訊號日</label><input type="date" id="technical-date" class="t-date"><button type="button" class="ghost" id="technical-latest">最新</button></div></div>
+<div id="technical-state"><p class="placeholder">載入中…</p></div>
+
+<div class="section">
+<h2>成績</h2>
+<h3 class="t-sub">上線後</h3>
+<p class="note">以「折扣加滑價」那本為準：手續費 2.8 折，買賣各多算一個升降單位；「全額」那本不打折、不計滑價。大盤含息是加權股價報酬指數，不扣成本。</p>
+<div id="technical-live"><p class="placeholder">載入中…</p></div>
+<h3 class="t-sub t-later">回測</h3>
+<p class="t-warning">這段期間就是挑規則用的期間，前後試了約 4,400 種組合，數字偏樂觀，不能當成上線後的預期報酬。和上線後的成績是兩回事，不能接在一起看。</p>
+<div id="technical-backtest"><p class="placeholder">載入中…</p></div>
+</div>
+
+<div class="section">
+<h2>持有中</h2>
+<p class="note">列的是折扣加滑價那本的持股。報酬還沒扣成本；價位已換算到最新一天的除權息基準。停損、停利參考用實際進場價算。除權息當天，收盤資料進來前還是除權息前的價位。</p>
+<div id="technical-holdings"></div>
+</div>
+
+<div class="section">
+<h2>候選清單</h2>
+<p class="note">順序只是候補順序：隔天停牌或開盤漲停的會跳過，實際買了誰以成交紀錄為準。停損、停利參考用訊號日收盤估的，成交後改用實際進場價；停利參考只畫線，不會自動賣。支撐、壓力只用來看位置，不是買賣訊號。除權息當天，收盤資料進來前還是除權息前的價位。</p>
+<div id="technical-candidates"></div>
+</div>
+</section>
 
 <section class="view" id="view-models" hidden>
 <h1>模型與資料</h1>
