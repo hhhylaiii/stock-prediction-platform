@@ -100,6 +100,15 @@ def test_a_written_shadow_book_says_which_days_it_wrote(
             {"no_taiex_tr": ["2026-11-19"]},
             "寫入時還沒有加權報酬指數 11/19 的收盤，大盤報酬留空",
         ),
+        (
+            {
+                "prices_incomplete": {
+                    "trade_date": "2026-11-20",
+                    "missing": ["tpex.daily_price", "missing_values.daily_price", "else"],
+                }
+            },
+            "補跑停在 11/20：那天的行情還沒到齊（上櫃日行情、有一個市場過半股票沒有價格）",
+        ),
         ({"brand_new": {"x": 1}, "first": ["1001"]}, "其他備註 brand_new"),
     ],
 )

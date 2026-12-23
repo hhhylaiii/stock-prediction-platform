@@ -142,6 +142,38 @@ def test_an_index_close_that_is_not_in_yet_is_said_and_not_compared(
     )
 
 
+def test_an_index_without_its_first_close_says_why_the_column_is_blank(
+    page: Page, live_server: LiveServer, days: list[date]
+) -> None:
+    full_day(days)
+    IndexDaily.objects.filter(date=days[-3]).delete()
+
+    visit(page, live_server)
+
+    expect(page.locator("#technical-live .t-index-note")).to_have_text(
+        f"大盤含息在 {md(days[-3])} 沒有收盤，沒有起點可以比，這一欄先不顯示。"
+    )
+
+
+def test_past_the_sample_the_record_says_it_is_full(
+    page: Page, live_server: LiveServer, days: list[date]
+) -> None:
+    full_day(days)
+
+    def later(route: Route) -> None:
+        body = route.fetch().json()
+        body["data"]["live"]["signal_days"] = 61
+        route.fulfill(status=200, content_type="application/json", body=json.dumps(body))
+
+    page.route("**/api/technical/performance*", later)
+
+    visit(page, live_server)
+
+    expect(page.locator("#technical-live .t-progress")).to_have_text(
+        f"已滿 60 個訊號日，目前第 61 個，從 {days[-3]} 起。"
+    )
+
+
 def test_the_backtest_stands_apart_with_both_runs_and_its_warnings(
     page: Page, live_server: LiveServer, days: list[date]
 ) -> None:
@@ -227,8 +259,10 @@ def test_each_candidate_shows_its_levels_and_which_pool_ranked_it(
     expect(first).to_contain_text("平台在全部可交易股票內 97.0%")
     trade = after(days[-1])
     check = TradingDays.from_db().shift(trade, 5)
-    expect(first).to_contain_text(f"{md(trade)} 買進的話，第一次檢查 {md(check)}。")
-    expect(page.locator("#technical-candidates .t-card").nth(1)).to_contain_text("沒有 K 線資料")
+    expect(first).not_to_contain_text("買進的話")
+    second = page.locator("#technical-candidates .t-card").nth(1)
+    expect(second).to_contain_text(f"{md(trade)} 買進的話，第一次檢查 {md(check)}。")
+    expect(second).to_contain_text("沒有 K 線資料")
     expect(page.locator("#view-technical")).not_to_contain_text("風險報酬")
 
 
@@ -366,7 +400,15 @@ def test_a_failed_morning_keeps_the_last_list_and_never_prints_the_raw_error(
             "warning",
             {"reason": "lock_busy", "failed": "2026-01-05"},
             "warn",
-            "沒有完成：其他研究工作正在跑，這次讓開。沿用舊模型，當月前 5 個交易日內會再試。",
+            "沒有完成：其他研究工作正在跑，這次讓開。"
+            "沿用舊模型；還在當月前 5 個交易日內的話，下一個早上會再試。",
+        ),
+        (
+            FIT_CHECK,
+            "warning",
+            {"reason": "skipped", "failed": "2026-01-05"},
+            "warn",
+            "當月前 5 個交易日都沒完成，當月不再試，沿用舊模型。",
         ),
     ],
 )
@@ -390,6 +432,24 @@ def test_the_model_page_says_how_a_technical_run_went(
     expect(row.locator(".muted.small")).to_have_text(text)
     expect(row.locator("i")).to_have_class(dot)
     expect(row).not_to_contain_text("/srv/x.py")
+
+
+def test_the_model_page_shows_the_newest_list_day_and_not_the_last_row_written(
+    page: Page, live_server: LiveServer, seeded: Seed
+) -> None:
+    for day, severity, detail in (
+        (seeded.sessions[-1], "warning", {"reason": "started", "ends_by": LATER}),
+        (seeded.sessions[-2], "info", {"notes": [], "backfilled": True, "seconds": 5.0}),
+    ):
+        DataQualityLog.objects.create(
+            date=day, check_name=LIST_CHECK, severity=severity, detail=detail
+        )
+
+    page.goto(f"{live_server.url}/#models")
+
+    row = page.locator("#model-checks .check", has_text=CHECK_NAMES[LIST_CHECK])
+    expect(row).to_have_count(1)
+    expect(row.locator(".muted.small")).to_have_text("執行中")
 
 
 def answer(page: Page, **data: object) -> None:
