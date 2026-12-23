@@ -1429,6 +1429,7 @@
       fmtInt((asObject(v) || {}).universe_removed || 0) + ' 檔，分數變動 ' + fmtInt((asObject(v) || {}).scores_changed || 0) + ' 檔',
     in_universe_without_score: v => fmtInt(Number(v) || 0) + ' 檔在 universe 內卻沒有分數',
     trade_date_moved: v => '成交日改期：名單記 ' + shadowDay((asObject(v) || {}).listed) + '，實際 ' + shadowDay((asObject(v) || {}).filled) + '（交易日曆更正）',
+    prices_incomplete: v => '補跑停在 ' + shadowDay((asObject(v) || {}).trade_date) + '：' + window.TwpTechnical.saidOf('prices_incomplete', (asObject(v) || {}).missing),
     no_taiex_tr: v => '寫入時還沒有加權報酬指數 ' + shadowDays(v) + ' 的收盤，大盤報酬留空',
     book_failed: v => '帳本這次沒寫入：' + String(v),
     scores_failed: v => '打分沒完成：' + String(v),
@@ -1537,13 +1538,17 @@
 
   const leftByHand = check => check.check_name === 'research_rebuild' && leftDetail(check.detail || {});
 
+  const isTechnicalList = check => check.check_name === 'research_technical';
+
   function researchPins(data) {
+    const listDay = data.find(entry => (entry.model_checks || []).some(isTechnicalList));
     const dayOf = top => ((data.find(entry => entry.date === top.date) || {}).model_checks || [])
       .filter(check => check.check_name === top.check.check_name)
       .sort((a, b) => (a.id || 0) - (b.id || 0))
       .map(check => ({ date: top.date, check: check }));
     const pins = latestBy(data, isResearch, check => check.check_name).shown
       .slice().sort((a, b) => researchRank(a.check) - researchRank(b.check))
+      .map(item => isTechnicalList(item.check) ? { date: listDay.date, check: item.check } : item)
       .flatMap(dayOf);
     const hand = latestBy(data, leftByHand, () => 'by_hand').shown[0];
     if (!hand || pins.some(item => item.check.id === hand.check.id)) return pins;

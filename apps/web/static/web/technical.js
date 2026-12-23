@@ -9,7 +9,7 @@
   let performanceToken = 0;
 
   const TAGS = { long_black: '急跌長黑', uptrend_pullback: '多頭回檔', volume_surge: '爆量上漲' };
-  const WAITED_FOR = { 'twse.daily_price': '上市日行情', 'twse.dividend_event': '上市除權息', 'tpex.daily_price': '上櫃日行情', 'tpex.dividend_event': '上櫃除權息', 'missing_values.daily_price': '日行情缺太多' };
+  const WAITED_FOR = { 'twse.daily_price': '上市日行情', 'twse.dividend_event': '上市除權息', 'tpex.daily_price': '上櫃日行情', 'tpex.dividend_event': '上櫃除權息', 'missing_values.daily_price': '有一個市場過半股票沒有價格' };
   const FAILURES = {
     prices_incomplete: '那天的行情還沒到齊',
     timeout: '跑太久，超過時間上限',
@@ -73,7 +73,7 @@
       return ['warn', ['執行中斷，沒有記下結果。' + (fit ? '新模型有沒有換上，看技術選股頁的模型訓練日。' : '清單有沒有寫成，看技術選股頁；下一次執行會更新這筆紀錄。')]];
     }
     if (fit && FIT_ENDED[d.reason]) return ['warn', [FIT_ENDED[d.reason] + '，沿用舊模型。']];
-    return ['warn', ['沒有完成：' + saidOf(d.reason, d.missing) + '。' + (fit ? '沿用舊模型，當月前 5 個交易日內會再試。' : stuckText(d.failed, day) + '下一個早上會再試。')]];
+    return ['warn', ['沒有完成：' + saidOf(d.reason, d.missing) + '。' + (fit ? '沿用舊模型；還在當月前 5 個交易日內的話，下一個早上會再試。' : stuckText(d.failed, day) + '下一個早上會再試。')]];
   }
 
   function stateText(d, asked) {
@@ -114,7 +114,7 @@
     return '<article class="t-card" data-stock="' + esc(row.stock_id) + '"><header><span class="t-order">候補 ' + int(row.buy_order) + '</span>' + nameHtml(row) + (row.held ? '<span class="t-tag held">持有中</span>' : '') + tagsHtml(row.tags) + '<span class="t-score combined">綜合分數 ' + points(row.rank_pct) + '</span></header>' +
       candles(row, row.stock_id) +
       levelsHtml(own, {}, true) +
-      '<p class="t-scores faint">進場參考 ' + price(row.entry_ref) + '（' + md(row.base_date) + ' 收盤）。候選池內百分位：技術 ' + score(row.tech_pct) + '、平台 5 日 ' + score(row.platform_pct) + '；平台在全部可交易股票內 ' + score(row.platform_pct_universe) + '。' + (d.first_check_date ? md(d.trade_date) + ' 買進的話，第一次檢查 ' + md(d.first_check_date) + '。' : '') + '</p></article>';
+      '<p class="t-scores faint">進場參考 ' + price(row.entry_ref) + '（' + md(row.base_date) + ' 收盤）。候選池內百分位：技術 ' + score(row.tech_pct) + '、平台 5 日 ' + score(row.platform_pct) + '；平台在全部可交易股票內 ' + score(row.platform_pct_universe) + '。' + (d.first_check_date && !row.held ? md(d.trade_date) + ' 買進的話，第一次檢查 ' + md(d.first_check_date) + '。' : '') + '</p></article>';
   }
 
   function nextText(row, tradeDate) {
@@ -292,5 +292,5 @@
   el('technical-date').addEventListener('change', event => loadSignals(++token, event.target.value));
   el('technical-latest').addEventListener('click', () => { el('technical-date').value = ''; loadSignals(++token, ''); });
 
-  global.TwpTechnical = { load: load, stock: stock, runState: runState };
+  global.TwpTechnical = { load: load, stock: stock, runState: runState, saidOf: saidOf };
 })(window);

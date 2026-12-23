@@ -24,7 +24,7 @@ from apps.research.markers import (
     worker_processes,
 )
 from apps.research.models import TechnicalModel
-from apps.research.price_gate import IncompletePricesError
+from apps.research.price_gate import PRICES_INCOMPLETE, IncompletePricesError
 from apps.research.resources import free_percent, peak_rss_mb
 from apps.research.technical.daily import (
     StuckError,
@@ -50,7 +50,6 @@ LATE = "late"
 NOT_QUEUED = "not_queued"
 REFUSED = "refused"
 SKIPPED = "skipped"
-PRICES_INCOMPLETE = "prices_incomplete"
 CODES: tuple[tuple[type[BaseException], str], ...] = (
     (SoftTimeLimitExceeded, "timeout"),
     (ResearchBusyError, "lock_busy"),

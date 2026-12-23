@@ -169,7 +169,7 @@ def list_part(shown: TechnicalBookDay | None, calendar: TradingDays) -> Row:
     model = None if run is None else {"trained_to": run.train_end, "first_signal": run.first_signal}
     return {
         **{field: getattr(shown, field) for field in LIST_FIELDS},
-        "first_check_date": _after(shown.trade_date, CHECK_EVERY, calendar),
+        "first_check_date": _after(shown.signal_date, 1 + CHECK_EVERY, calendar),
         "model": model,
     }
 

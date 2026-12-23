@@ -9,6 +9,7 @@ from apps.api import technical_state
 from apps.etl.models import DataQualityLog
 from apps.research import markers
 from apps.research import tasks as research_tasks
+from apps.research.price_gate import MOSTLY_MISSING, PRICE_JOBS
 from apps.research.technical import tasks
 from tests.api.conftest import NOV_2, OCT_28, OCT_29, OCT_30, envelope_of, taipei
 from tests.technical_rows import add_lists, add_model
@@ -51,6 +52,8 @@ def test_the_codes_are_the_research_layer_s_own() -> None:
     assert technical_state.MORNING_CHECK == research_tasks.MORNING_CHECK
     assert known - {tasks.REFUSED} <= technical_state.FAILURES
     assert {tasks.CONCURRENT, tasks.LATE, tasks.NOT_QUEUED} <= technical_state.FAILURES
+    jobs = [f"{source}.{dataset}" for source, dataset in PRICE_JOBS]
+    assert [*jobs, MOSTLY_MISSING] == list(technical_state.WAITED_FOR)
 
 
 @time_machine.travel(AFTER, tick=False)
@@ -250,3 +253,13 @@ def test_a_missing_that_is_no_list_names_nothing(client: Client, live: None, sai
     note(LIST, WARNING, reason="prices_incomplete", failed="2026-10-28", missing=said)
 
     assert signals(client)["missing"] == []
+
+
+@time_machine.travel(MORNING, tick=False)
+@pytest.mark.parametrize("reason", [None, 7, ["late"], {"late": 1}])
+def test_a_reason_that_is_no_text_is_an_unknown_failure(
+    client: Client, live: None, reason: object
+) -> None:
+    note(LIST, WARNING, reason=reason)
+
+    assert told(signals(client))[:2] == ("failed", "error")
