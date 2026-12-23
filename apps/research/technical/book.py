@@ -156,25 +156,39 @@ class Today:
         return held.worth / float(quotes.marks[row - 1, k] / quotes.factor[row, k])
 
 
+def daily_percentile(values: Grid, pool: Mask) -> Grid:
+    """Each value's percentile among the pool's values of its day; NaN outside the pool."""
+    ranked = pd.DataFrame(np.where(pool, values, np.nan)).rank(axis=1, pct=True)
+    return ranked.to_numpy(dtype=np.float64)
+
+
+def summed(platform_pct: Grid, technical_pct: Grid) -> Grid:
+    """The two percentiles added, rounded so that equal sums stay equal."""
+    return np.round(platform_pct + technical_pct, SUM_PLACES)
+
+
 def combined_score(platform: Grid, technical: Grid, pool: Mask) -> Grid:
     """Daily percentile of the two models' summed percentiles, each among the pool's scores."""
+    both = summed(daily_percentile(platform, pool), daily_percentile(technical, pool))
+    return daily_percentile(both, pool)
 
-    def percentile(values: Grid) -> Grid:
-        ranked = pd.DataFrame(np.where(pool, values, np.nan)).rank(axis=1, pct=True)
-        return ranked.to_numpy(dtype=np.float64)
 
-    return percentile(np.round(percentile(platform) + percentile(technical), SUM_PLACES))
+def ordered(held: Held, age: int, pct: float, scored: bool) -> Held:
+    """The holding with its reason to sell at the open that makes it age sessions old.
+
+    pct is its score of the day before and scored whether that day had any; a check without
+    any score is put off.
+    """
+    if held.owed is not None:
+        return held
+    due = held.unchecked or age % CHECK_EVERY == 0
+    return replace(held, owed=open_order(age, due and scored, pct), unchecked=due and not scored)
 
 
 def _ordered(today: Today, stock: str, held: Held) -> Held:
-    """The holding with this open's reason to sell; a check without any score is put off."""
-    if held.owed is not None:
-        return held
     age = today.row - today.quotes.row[held.entered]
-    due = held.unchecked or age % CHECK_EVERY == 0
     pct = float(today.quotes.score[today.row - 1, today.quotes.column[stock]])
-    order = open_order(age, due and today.scored, pct)
-    return replace(held, owed=order, unchecked=due and not today.scored)
+    return ordered(held, age, pct, today.scored)
 
 
 def _session(today: Today, stock: str, held: Held) -> Outcome:

@@ -14,7 +14,7 @@ from apps.api.ops import STOCK_CODES
 from apps.etl.models import DataQualityLog
 from apps.market.calendar import TradingDays
 from apps.market.models import DailyPrice, IndexDaily, StockMaster, TradingCalendar
-from apps.research import candidate_scores, shadow, tasks
+from apps.research import candidate_scores, markers, shadow, tasks
 from apps.research.candidate_scores import Scored
 from apps.research.holding import Rule, simulate
 from apps.research.holding_inputs import index_levels, load_market, stored_scores
@@ -429,7 +429,7 @@ def test_the_morning_step_records_the_books_without_alerting_when_all_is_well(
     market: list[date], clock: dict[str, datetime], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     sent: list[DataQualityLog] = []
-    monkeypatch.setattr(tasks, "dispatch", sent.extend)
+    monkeypatch.setattr(markers, "dispatch", sent.extend)
 
     summary = tasks.STEPS["shadow"](market[1])
 
@@ -444,7 +444,7 @@ def test_the_morning_step_alerts_a_failure_and_never_raises(
     days: list[date], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     sent: list[DataQualityLog] = []
-    monkeypatch.setattr(tasks, "dispatch", sent.extend)
+    monkeypatch.setattr(markers, "dispatch", sent.extend)
     failed = Outcome("warning", {"book": "T", "signal_date": "2026-11-16"}, "failed at T")
     monkeypatch.setattr(tasks, "record_books", lambda day: failed)
 
@@ -532,7 +532,7 @@ def test_a_missing_taiex_tr_close_leaves_the_index_return_empty_and_noted(
 def test_a_quiet_rerun_keeps_the_day_s_first_row_and_its_notes(
     market: list[date], clock: dict[str, datetime], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(tasks, "dispatch", lambda rows: None)
+    monkeypatch.setattr(markers, "dispatch", lambda rows: None)
     Prediction.objects.filter(date=FIRST, stock_id="1001").update(score=None)
     tasks.STEPS["shadow"](FIRST)
 
@@ -644,7 +644,7 @@ def test_a_failing_c0_book_turns_the_morning_into_a_warning_and_sends_the_alert(
 ) -> None:
     sent: list[tuple[str, str]] = []
     monkeypatch.setattr(
-        tasks, "dispatch", lambda rows: sent.extend((r.check_name, r.severity) for r in rows)
+        markers, "dispatch", lambda rows: sent.extend((r.check_name, r.severity) for r in rows)
     )
     frozen("C1", market[0], tmp_path)
     scored_against_c0("C1")
@@ -854,7 +854,7 @@ def test_a_missing_artifact_file_scores_nothing_and_its_book_lists_no_prediction
     tmp_path: Path,
 ) -> None:
     settings.MODEL_DIR = tmp_path
-    monkeypatch.setattr(tasks, "dispatch", lambda rows: None)
+    monkeypatch.setattr(markers, "dispatch", lambda rows: None)
     alone = alone_then_cleared(market, clock, 4)
     frozen("C1", market[2], tmp_path, stored=False)
     for session in market[:3]:

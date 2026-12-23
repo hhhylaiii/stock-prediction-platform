@@ -119,6 +119,26 @@ def test_the_candidate_fit_s_soft_limit_must_come_before_its_hard_limit(
 
 
 @pytest.mark.usefixtures("isolated_env")
+@pytest.mark.parametrize("job", ["TECHNICAL", "TECHNICAL_FIT"])
+def test_the_technical_jobs_stop_softly_after_eight_minutes_and_hard_after_ten(
+    monkeypatch: pytest.MonkeyPatch, job: str
+) -> None:
+    module = _fresh_import("config.settings.dev")
+    assert getattr(module, f"RESEARCH_{job}_SOFT_SECONDS") == 480
+    assert getattr(module, f"RESEARCH_{job}_HARD_SECONDS") == 600
+    monkeypatch.setenv(f"RESEARCH_{job}_SOFT_SECONDS", "600")
+    with pytest.raises(ImproperlyConfigured, match=f"must be under RESEARCH_{job}_HARD_SECONDS"):
+        _fresh_import("config.settings.dev")
+
+
+@pytest.mark.usefixtures("isolated_env")
+def test_the_technical_jobs_start_before_the_open_and_the_fit_before_the_retrain_s_cutoff() -> None:
+    module = _fresh_import("config.settings.dev")
+    assert module.RESEARCH_TECHNICAL_BEFORE == "08:45"
+    assert module.RESEARCH_TECHNICAL_FIT_BEFORE == "08:30"
+
+
+@pytest.mark.usefixtures("isolated_env")
 def test_dev_settings_enable_debug() -> None:
     module = _fresh_import("config.settings.dev")
     assert module.DEBUG is True

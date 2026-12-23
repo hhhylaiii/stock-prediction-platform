@@ -14,11 +14,9 @@ from celery import Task, chain, shared_task
 from celery.exceptions import SoftTimeLimitExceeded
 from django.conf import settings
 from django.core.management import call_command
-from django.db import transaction
 from django.db.models import Max
 from django.utils import timezone
 
-from apps.etl.alerts import dispatch
 from apps.etl.models import DataQualityLog
 from apps.etl.tasks import US_CLOSE_CHECK, ready_for_research
 from apps.market.adjust import ADJ_CHECK
@@ -35,6 +33,7 @@ from apps.research.feature_coverage import (
 )
 from apps.research.labels import HORIZONS
 from apps.research.lock import ResearchBusyError, research_lock
+from apps.research.markers import RETRAIN_WINDOW, append, month, record, worker_processes
 from apps.research.models import HoldoutScope, LabelDaily, ModelRun
 from apps.research.monitor import run_monitor
 from apps.research.predict import predict
@@ -43,6 +42,7 @@ from apps.research.promotion import PROMOTION_CHECK, Promoted, first_day, promot
 from apps.research.resources import free_percent, peak_rss_mb
 from apps.research.runs import PRODUCTION
 from apps.research.shadow import SHADOW_CHECK, Outcome, busy, record_books
+from apps.research.technical.tasks import queue_fit, queue_list
 
 logger = logging.getLogger(__name__)
 EVENING_CHECK = "research_evening"
@@ -60,7 +60,6 @@ NOT_FROZEN = "the design is not frozen: DESIGNS names no research_run_key"
 ALREADY_BUILT = "already built this month"
 MISSED = "missed"
 MISSED_LOOKBACK = 5
-RETRAIN_WINDOW = 5
 SKIPPED = (
     f"no morning chain finished before the cutoff in the month's first {RETRAIN_WINDOW} sessions"
 )
@@ -113,7 +112,7 @@ def _coverage(day: date) -> str:
         failed = DataQualityLog(
             date=day, check_name=COVERAGE_CHECK, severity=Severity.WARNING, detail=detail
         )
-        _record(day, COVERAGE_CHECK, Severity.WARNING, with_previous(failed, earlier).detail)
+        record(day, COVERAGE_CHECK, Severity.WARNING, with_previous(failed, earlier).detail)
         return f"coverage check failed, see {COVERAGE_CHECK}"
     return coverage_summary(row)
 
@@ -134,12 +133,6 @@ def retrain_key(scope: str, day: date) -> str:
     return f"{scope}-{day:%Y-%m}"
 
 
-def _month(check: str, day: date) -> Any:
-    return DataQualityLog.objects.filter(
-        check_name=check, date__year=day.year, date__month=day.month
-    )
-
-
 def _tried(keys: list[str]) -> set[str]:
     """Run keys a promotion judged, or that already failed once in the promote step."""
     judged = DataQualityLog.objects.filter(check_name=PROMOTION_CHECK, detail__run_key__in=keys)
@@ -153,7 +146,7 @@ def _tried(keys: list[str]) -> set[str]:
 
 def _pending(day: date) -> list[str]:
     """The run keys this month's retrain built that no promotion has tried yet."""
-    row = _month(RETRAIN_CHECK, day).filter(date__lte=day).order_by("-date", "-pk").first()
+    row = month(RETRAIN_CHECK, day).filter(date__lte=day).order_by("-date", "-pk").first()
     built = {} if row is None else row.detail.get("built", {})
     keys = [built[scope] for scope in HoldoutScope.values if scope in built]
     if not keys:
@@ -182,7 +175,7 @@ def _promote(day: date) -> str:
             continue
         done.append(f"{run_key}: {_outcome(result)}")
     if failed:
-        _record(day, PROMOTE_CHECK, Severity.WARNING, {"failed": failed, "done": done})
+        record(day, PROMOTE_CHECK, Severity.WARNING, {"failed": failed, "done": done})
     return "; ".join([*done, *(f"{key}: failed, see {PROMOTE_CHECK}" for key in failed)])
 
 
@@ -192,7 +185,7 @@ def _shadow(day: date) -> str:
         outcome = record_books(day)
         if _kept(day, outcome):
             return f"{outcome.summary}; kept the day's earlier {SHADOW_CHECK} row"
-        _record(day, SHADOW_CHECK, outcome.severity, outcome.detail)
+        record(day, SHADOW_CHECK, outcome.severity, outcome.detail)
     except Exception as error:
         logger.error("research shadow %s failed to record: %s", day, error)
         return f"failed to record ({type(error).__name__}), see the worker log"
@@ -203,7 +196,7 @@ def _skip_shadow(day: date, error: ResearchBusyError) -> str:
     """A busy lock skips the shadow books at once, so the finish and a retrain never wait."""
     outcome = busy(error)
     try:
-        _record(day, SHADOW_CHECK, outcome.severity, outcome.detail)
+        record(day, SHADOW_CHECK, outcome.severity, outcome.detail)
     except Exception as failure:
         logger.error("research shadow %s failed to record: %s", day, failure)
     return f"skipped, the research lock is busy; {outcome.summary}"
@@ -245,14 +238,6 @@ def _stocks(notes: list[DataQualityLog]) -> int:
     return len(named) + sum(int(note.detail.get("count", 0)) for note in notes)
 
 
-def _append(day: date, check: str, severity: str, detail: dict[str, Any]) -> None:
-    row = DataQualityLog.objects.create(
-        date=day, check_name=check, severity=severity, detail=detail
-    )
-    if severity != Severity.INFO:
-        dispatch([row])
-
-
 def _rebuild_range(calendar: TradingDays, earliest: date, day: date) -> str:
     """Labels from h_max+1 sessions before earliest and features up to the day before day."""
     start = calendar.shift(earliest, -(max(HORIZONS) + 1))
@@ -286,14 +271,14 @@ def _rebuild_notes(day: date, build: bool) -> str:
     done = []
     if old:
         limited = _summary(old, "by_hand")
-        _append(day, REBUILD_CHECK, Severity.WARNING, limited)
+        append(day, REBUILD_CHECK, Severity.WARNING, limited)
         outside = f"outside the last {RECENT_SESSIONS} sessions"
         done.append(f"adj_factor moved from {limited['earliest']}, {outside}")
     if recent:
         detail = _summary(recent, "rebuilt" if build else "covered")
         earliest = date.fromisoformat(detail["earliest"])
         built = _rebuild_range(calendar, earliest, day) if build else COVERED
-        _append(day, REBUILD_CHECK, Severity.INFO, detail)
+        append(day, REBUILD_CHECK, Severity.INFO, detail)
         done.append(built)
     return "; ".join(done)
 
@@ -309,7 +294,7 @@ def _rebuild(day: date, build: bool = True) -> str:
             "limit_days": RECENT_SESSIONS,
             "handled": "failed",
         }
-        _append(day, REBUILD_CHECK, Severity.WARNING, failed)
+        append(day, REBUILD_CHECK, Severity.WARNING, failed)
         return f"rebuild failed, see {REBUILD_CHECK}"
 
 
@@ -331,17 +316,6 @@ STEPS: dict[str, Callable[[date], str]] = {
 }
 
 
-def _record(day: date, check: str, severity: str, detail: dict[str, Any]) -> None:
-    """One row per day and check, replaced on rerun; warnings are sent as alerts."""
-    with transaction.atomic():
-        DataQualityLog.objects.filter(date=day, check_name=check).delete()
-        row = DataQualityLog.objects.create(
-            date=day, check_name=check, severity=severity, detail=detail
-        )
-    if severity != Severity.INFO:
-        dispatch([row])
-
-
 def _finished(day: date, check: str) -> bool:
     return DataQualityLog.objects.filter(
         date=day, check_name=check, severity=Severity.INFO
@@ -361,11 +335,6 @@ def _early(slot: str) -> bool:
     return True
 
 
-def _concurrency(task: Task[Any, Any]) -> Any:
-    """The worker's configured process count; the schedule runs only when it is exactly 1."""
-    return task.app.conf.get("worker_concurrency")
-
-
 def _with_rebuild(names: tuple[str, ...]) -> tuple[str, ...]:
     """A last step for waiting adj_factor changes: recorded if the chain's steps cover them."""
     if not _open_notes():
@@ -377,7 +346,7 @@ def _with_rebuild(names: tuple[str, ...]) -> tuple[str, ...]:
 def _failed(check: str, day: date, name: str, error: Exception, done: list[Done]) -> None:
     logger.error("research %s %s failed: %s", name, day, error)
     detail = {"failed": name, "error": f"{type(error).__name__}: {error}", "steps": done}
-    _record(day, check, Severity.WARNING, detail)
+    record(day, check, Severity.WARNING, detail)
 
 
 def _start(
@@ -422,11 +391,16 @@ def step(self: Task[Any, Any], done: list[Done], name: str, check: str, day: str
 
 @shared_task(name="research.finish")
 def finish(done: list[Done], check: str, day: str, extra: dict[str, str]) -> str:
-    """Record the chain as done, as a warning without the US close; a morning may then retrain."""
+    """Record the chain as done, or as a warning without the US close, then queue what follows.
+
+    One worker takes the queue in order: the technical list, its monthly fit, then the retrain.
+    """
     session = date.fromisoformat(day)
     severity = Severity.WARNING if extra else Severity.INFO
-    _record(session, check, severity, {"steps": done, **extra})
+    record(session, check, severity, {"steps": done, **extra})
     if check == MORNING_CHECK:
+        queue_list(session)
+        queue_fit(session)
         _retrain_after(session)
         if severity == Severity.INFO:
             _shadow_train_after(session)
@@ -453,7 +427,7 @@ def _train_refusal(task: Task[Any, Any]) -> str | None:
     if not _retrain_hours():
         hours = f"{settings.RESEARCH_AT['MORNING']} to {settings.RESEARCH_RETRAIN_BEFORE}"
         return f"outside the {hours} hours a fit may start in"
-    concurrency = _concurrency(task)
+    concurrency = worker_processes(task)
     if concurrency != 1:
         return f"worker concurrency {concurrency}, not 1"
     free = free_percent()
@@ -475,14 +449,14 @@ def shadow_train(self: Task[Any, Any], day: str) -> str:
     session = date.fromisoformat(day)
     refused = _train_refusal(self)
     if refused is not None:
-        _record(session, SHADOW_TRAIN_CHECK, Severity.WARNING, {"refused": refused})
+        record(session, SHADOW_TRAIN_CHECK, Severity.WARNING, {"refused": refused})
         return "refused"
     try:
         due = unfollowed()
     except Exception as error:
         logger.error("research shadow_train %s could not list the candidates: %s", day, error)
         detail = {"refused": f"listing the candidates failed: {type(error).__name__}: {error}"}
-        _record(session, SHADOW_TRAIN_CHECK, Severity.WARNING, detail)
+        record(session, SHADOW_TRAIN_CHECK, Severity.WARNING, detail)
         return "refused"
     frozen: dict[str, dict[str, Any]] = {}
     failed: dict[str, str] = {}
@@ -506,7 +480,7 @@ def shadow_train(self: Task[Any, Any], day: str) -> str:
             "peak_mb": row.recipe["peak_mb"],
         }
     severity = Severity.WARNING if failed else Severity.INFO
-    _record(session, SHADOW_TRAIN_CHECK, severity, {"frozen": frozen, "failed": failed})
+    record(session, SHADOW_TRAIN_CHECK, severity, {"frozen": frozen, "failed": failed})
     return str(severity)
 
 
@@ -535,12 +509,12 @@ def _retrain_hours() -> bool:
 
 def _retrain_after(day: date) -> None:
     """Queue the month's one retrain from a morning done in time among its first sessions."""
-    if _month(RETRAIN_CHECK, day).exists():
+    if month(RETRAIN_CHECK, day).exists():
         return
     opening = TradingDays.from_db().between(day.replace(day=1), day)
     if len(opening) > RETRAIN_WINDOW:
         skipped = _retrain_detail(dict.fromkeys(HoldoutScope.values, SKIPPED), free=_last_free(day))
-        _record(day, RETRAIN_CHECK, Severity.WARNING, skipped)
+        record(day, RETRAIN_CHECK, Severity.WARNING, skipped)
     elif _retrain_hours():
         retrain.delay(day.isoformat())
 
@@ -557,7 +531,7 @@ def _redelivered(task: Task[Any, Any]) -> bool:
 
 def _last_free(day: date) -> float | None:
     """The free memory the month's latest retrain deferred until the cutoff read, if any."""
-    row = _month(DEFERRED_CHECK, day).filter(date__lte=day).order_by("-date", "-pk").first()
+    row = month(DEFERRED_CHECK, day).filter(date__lte=day).order_by("-date", "-pk").first()
     return None if row is None else row.detail.get("free_percent")
 
 
@@ -567,7 +541,7 @@ def retrain(self: Task[Any, Any], day: str, last_free: float | None = None) -> s
     if not settings.RESEARCH_SCHEDULE_ENABLED:
         return "disabled"
     session = date.fromisoformat(day)
-    if _month(RETRAIN_CHECK, session).exists():
+    if month(RETRAIN_CHECK, session).exists():
         return "done"
     if not _retrain_hours():
         logger.warning("research retrain %s not started: outside its hours", day)
@@ -578,12 +552,12 @@ def retrain(self: Task[Any, Any], day: str, last_free: float | None = None) -> s
             "min_free": settings.RESEARCH_RETRAIN_MIN_FREE,
             "tries": self.request.retries,
         }
-        _record(session, DEFERRED_CHECK, Severity.WARNING, detail)
+        record(session, DEFERRED_CHECK, Severity.WARNING, detail)
         return "deferred"
-    concurrency = _concurrency(self)
+    concurrency = worker_processes(self)
     if concurrency != 1:
         refused = dict.fromkeys(HoldoutScope.values, f"worker concurrency {concurrency}, not 1")
-        _record(session, RETRAIN_CHECK, Severity.WARNING, _retrain_detail(refused))
+        record(session, RETRAIN_CHECK, Severity.WARNING, _retrain_detail(refused))
         return "concurrent"
     free = free_percent()
     if free is not None and free < settings.RESEARCH_RETRAIN_MIN_FREE:
@@ -596,11 +570,11 @@ def retrain(self: Task[Any, Any], day: str, last_free: float | None = None) -> s
                 countdown=settings.RESEARCH_RETRAIN_COUNTDOWN,
             )
         detail = _retrain_detail(dict.fromkeys(HoldoutScope.values, short), free=free)
-        _record(session, RETRAIN_CHECK, Severity.WARNING, detail)
+        record(session, RETRAIN_CHECK, Severity.WARNING, detail)
         return "short of memory"
     detail = _build_all(session, free)
     severity = Severity.WARNING if detail["refused"] or detail["failed"] else Severity.INFO
-    _record(session, RETRAIN_CHECK, severity, detail)
+    record(session, RETRAIN_CHECK, severity, detail)
     return str(severity)
 
 
@@ -664,13 +638,13 @@ def _flag_missed(calendar: TradingDays, day: date) -> None:
         return
     if not seen.filter(date__gte=since, date__lt=before).exists():
         return
-    _record(before, MORNING_CHECK, Severity.WARNING, {"reason": MISSED})
+    record(before, MORNING_CHECK, Severity.WARNING, {"reason": MISSED})
 
 
 def _uncovered(check: str, day: date, calendar: TradingDays) -> str:
     """Warn that the calendar does not reach day, the only trace such a run leaves."""
     detail = {"reason": OUTSIDE_CALENDAR, "calendar_end": calendar.end.isoformat()}
-    _record(day, check, Severity.WARNING, detail)
+    record(day, check, Severity.WARNING, detail)
     return "outside calendar"
 
 
@@ -691,17 +665,17 @@ def evening(self: Task[Any, Any], day: str | None = None) -> str:
         return "closed"
     if _finished(session, EVENING_CHECK):
         return "done"
-    concurrency = _concurrency(self)
+    concurrency = worker_processes(self)
     if concurrency != 1:
         detail = {"reason": CONCURRENT, "concurrency": concurrency}
-        _record(session, EVENING_CHECK, Severity.WARNING, detail)
+        record(session, EVENING_CHECK, Severity.WARNING, detail)
         return "concurrent"
     if not ready_for_research(session):
         if self.request.retries < settings.ETL_NOT_READY_RETRIES:
             raise self.retry(
                 args=(session.isoformat(),), countdown=settings.ETL_NOT_READY_COUNTDOWN
             )
-        _record(session, EVENING_CHECK, Severity.WARNING, {"reason": GATE_SHUT})
+        record(session, EVENING_CHECK, Severity.WARNING, {"reason": GATE_SHUT})
         return "not ready"
     _start(EVENING_CHECK, session, _with_rebuild(EVENING_STEPS), {})
     return "started"
@@ -725,14 +699,15 @@ def morning(self: Task[Any, Any], day: str | None = None) -> str:
     else:
         session = date.fromisoformat(day)
     if _finished(session, MORNING_CHECK):
+        queue_list(session)
         return "done"
-    concurrency = _concurrency(self)
+    concurrency = worker_processes(self)
     if concurrency != 1:
         detail = {"reason": CONCURRENT, "concurrency": concurrency}
-        _record(session, MORNING_CHECK, Severity.WARNING, detail)
+        record(session, MORNING_CHECK, Severity.WARNING, detail)
         return "concurrent"
     if not ready_for_research(session, besides=(COVERAGE_CHECK,)):
-        _record(session, MORNING_CHECK, Severity.WARNING, {"reason": GATE_SHUT})
+        record(session, MORNING_CHECK, Severity.WARNING, {"reason": GATE_SHUT})
         return "gate shut"
     landed = _us_close_landed(session)
     if not landed and self.request.retries < settings.RESEARCH_US_CLOSE_RETRIES:

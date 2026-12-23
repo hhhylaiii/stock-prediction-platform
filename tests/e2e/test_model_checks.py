@@ -8,7 +8,7 @@ from pytest_django.live_server_helper import LiveServer
 from apps.etl.models import DataQualityLog
 from apps.market.adjust import ADJ_CHECK, _merged
 from apps.market.calendar import TradingDays
-from apps.research import production, tasks
+from apps.research import markers, production, tasks
 from apps.research.gates import SAMPLE_UNITS, Gate, SlotGates
 from apps.research.management.commands.build_features import EX_DATE_CHECK
 from apps.research.monitor import MODE_FIELDS, MODES, alert_problems
@@ -656,7 +656,7 @@ def promote_step(
 
     monkeypatch.setattr(tasks, "first_day", lambda run_key: day)
     monkeypatch.setattr(tasks, "promote", promoted)
-    monkeypatch.setattr(tasks, "dispatch", lambda rows: None)
+    monkeypatch.setattr(markers, "dispatch", lambda rows: None)
     tasks._promote(day)
 
 
@@ -667,7 +667,7 @@ def rebuild_step(
     build: bool = True,
 ) -> None:
     monkeypatch.setattr(tasks, "_command", lambda name, **options: name)
-    monkeypatch.setattr(tasks, "dispatch", lambda rows: None)
+    monkeypatch.setattr(markers, "dispatch", lambda rows: None)
     if error is not None:
 
         def broken(day: date, build: bool) -> str:

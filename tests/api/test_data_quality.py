@@ -11,7 +11,7 @@ from apps.etl.models import DataQualityLog
 from apps.etl.quality import CHECKS, should_run_prediction
 from apps.market.adjust import ADJ_CHECK, _merged
 from apps.market.models import TradingCalendar
-from apps.research import tasks
+from apps.research import markers, tasks
 from apps.research.evaluation import ALERT_SHARE
 from apps.research.feature_coverage import CHECK as COVERAGE_CHECK
 from apps.research.gates import Gate, SlotGates
@@ -152,7 +152,7 @@ def test_research_schedule_checks_sit_with_the_model_checks(
     def broken(day: date, build: bool) -> str:
         raise RuntimeError("boom")
 
-    monkeypatch.setattr(tasks, "dispatch", lambda rows: None)
+    monkeypatch.setattr(markers, "dispatch", lambda rows: None)
     monkeypatch.setattr(tasks, "promote", refused)
     monkeypatch.setattr(tasks, "first_day", lambda run_key: OCT_30)
     monkeypatch.setattr(tasks, "_rebuild_notes", broken)
