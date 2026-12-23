@@ -33,6 +33,8 @@ from apps.research.technical.compare import (
     compare,
     gap,
     held_book,
+    index_line,
+    over_index,
     row,
     slipped,
     spans,
@@ -150,6 +152,20 @@ def test_the_full_cost_holding_side_is_the_same_simulation_day_by_day() -> None:
     assert line.traded.tolist() == book.daily["traded"].tolist()
 
 
+def test_the_main_holding_side_pays_the_discounted_fees_and_the_ticks() -> None:
+    market, calendar = lived(65)
+    last = market.days[-1]
+
+    line = compare(calendar).lines["discounted"][H70]
+
+    found = load_market(stored_scores(market.days[0], last), last, calendar)
+    fees = holding.Costs(DISCOUNTED.buy_fee, DISCOUNTED.sell_fee)
+    book = simulate(found, H70_RULE, fees, fills=slipped(found, raw_opens(found), DISCOUNTED))
+    assert line.worth.tolist() == book.daily["value"].tolist()
+    assert line.traded is not None
+    assert line.traded.tolist() == book.daily["traded"].tolist()
+
+
 def test_the_technical_side_is_what_the_page_shows() -> None:
     _, calendar = lived(70)
 
@@ -164,8 +180,9 @@ def test_the_technical_side_is_what_the_page_shows() -> None:
         assert mine["win_rate"] == pytest.approx(100 * shown["win_rate"], abs=1e-4)
         assert (mine["sales"], mine["stops"]) == (shown["closed"], shown["stops"])
         assert mine["sales"] > mine["stops"] > 0
-    assert found.index is not None
-    assert row(found.index, 69)["return"] == pytest.approx(100 * page["index"]["return"], abs=1e-4)
+    index = index_line(found, 69)
+    assert index is not None
+    assert row(index, 69)["return"] == pytest.approx(100 * page["index"]["return"], abs=1e-4)
 
 
 def test_both_sides_start_together_when_the_platform_has_no_scores_at_first() -> None:
@@ -263,12 +280,14 @@ def test_the_gap_is_daily_return_less_daily_return() -> None:
         TECHNICAL: line_of([1.0, 1.1, 1.1], [0.0] * 3, []),
         H70: line_of([1.0, 1.0, 1.05], [0.0] * 3, []),
     }
-    found = comparing.Comparison([], {"full": lines}, None)
+    index = pd.Series([100.0, np.nan, 102.0], index=lines[H70].worth.index)
+    found = comparing.Comparison([], {"full": lines}, index)
 
     apart = gap(found, "full", 2)
 
     assert apart["sum"] == pytest.approx(5.0)
     assert apart["mean"] == pytest.approx(2.5)
+    assert over_index(found, "full", 2) == pytest.approx(8.0)
     assert np.isnan(apart["t"])
 
 
@@ -293,6 +312,11 @@ def test_the_report_prints_both_ledgers_with_the_discounted_one_first() -> None:
         )
         assert part.count(f"\n{TECHNICAL} ") == part.count(f"\n{H70} ") == 2
         assert part.count(f"\n{INDEX} ") == part.count("Newey-West t") == 2
+        assert (
+            part.count("discounted: fees 0.0399% in, 0.3399% out, 1 tick of slippage (main)\n") == 1
+        )
+        assert part.count("(main)") == 1
+        assert part.count(f"daily net return less {INDEX}: sum") == 2
         assert "Newey-West t -\n" not in part
         assert "no annual return" not in part
 
@@ -330,6 +354,19 @@ def test_an_index_without_its_first_close_is_left_out() -> None:
 
     assert f"TAIEX_TR has no close on {market.days[0]}; left out" in text
     assert text.count(INDEX) == 1
+
+
+def test_an_index_that_is_a_day_behind_is_left_out_of_that_span_only() -> None:
+    market, _ = lived(65)
+    IndexDaily.objects.filter(date__in=[market.days[7], market.days[-1]]).delete()
+
+    sample, whole = printed().split("64 trade days, ")
+
+    assert f"TAIEX_TR has no close on {market.days[7]}; carried over" in sample
+    assert sample.count(f"\n{INDEX} ") == 3
+    behind = f"{market.days[7]}, {market.days[-1]}; left out"
+    assert behind in whole
+    assert whole.count(INDEX) == 1
 
 
 def test_the_report_writes_nothing() -> None:

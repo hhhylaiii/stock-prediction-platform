@@ -12,9 +12,12 @@ from apps.research.technical.compare import (
     INDEX,
     ORDER,
     SAMPLE_DAYS,
+    TECHNICAL,
     Comparison,
     compare,
     gap,
+    index_line,
+    over_index,
     spans,
     table,
 )
@@ -84,8 +87,12 @@ class Command(BaseCommand):
                 f"under {SAMPLE_DAYS} trade days: no annual return, yearly turnover or t yet, "
                 "and nothing to conclude"
             )
-        if found.index is None:
-            self.stdout.write(f"{INDEX} has no close on {days[0]}; left out")
+        indexed = index_line(found, count) is not None
+        missing = [day for day in days[: count + 1] if math.isnan(found.index[day])]
+        if missing:
+            done = "carried over" if indexed else "left out"
+            listed = ", ".join(map(str, missing))
+            self.stdout.write(f"{INDEX} has no close on {listed}; {done}")
         for ledger, title in TITLES.items():
             shown = table(found, ledger, count)
             apart = gap(found, ledger, count)
@@ -99,4 +106,7 @@ class Command(BaseCommand):
                 f"daily net return less {RULE.name}: sum {apart['sum']:.2f}%, "
                 f"mean {apart['mean']:.4f}%, Newey-West t {t}"
             )
+            if indexed:
+                over = over_index(found, ledger, count)
+                self.stdout.write(f"{TECHNICAL}'s daily net return less {INDEX}: sum {over:.2f}%")
         self.stdout.write("")

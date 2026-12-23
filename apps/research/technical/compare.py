@@ -27,6 +27,7 @@ from apps.research.metrics.turnover import yearly_turnover
 from apps.research.shadow import RULE
 from apps.research.technical.costs import DISCOUNTED, FULL, Costs
 from apps.research.technical.daybook import BOOKS
+from apps.research.technical.features import Values
 from apps.research.technical.models import TechnicalBook, TechnicalBookDay, TechnicalTrade
 from apps.research.technical.position import Reason
 from apps.research.technical.summary import YEAR_DAYS, figures
@@ -54,11 +55,14 @@ class Line:
 
 @dataclass(frozen=True)
 class Comparison:
-    """Every line runs over the same days; lines holds each ledger's technical and H70/N30 books."""
+    """Every line runs over the same days; lines holds each ledger's technical and H70/N30 books.
+
+    index holds TAIEX_TR's closes by day, NaN on a day without one.
+    """
 
     days: list[date]
     lines: dict[str, dict[str, Line]]
-    index: Line | None
+    index: pd.Series
 
 
 def recorded(book: TechnicalBook, days: list[date]) -> Line:
@@ -123,10 +127,10 @@ def held_book(market: Market, raw: Matrix, costs: Costs) -> Line:
     )
 
 
-def index_line(days: list[date]) -> Line | None:
-    """TAIEX_TR over the first day's close, carried over missing closes; None without the first."""
-    levels = index_levels(days[0], days[-1]).reindex(days)
-    if pd.isna(levels.iloc[0]):
+def index_line(found: Comparison, count: int) -> Line | None:
+    """TAIEX_TR over the first count returns; None without a close on their first or last day."""
+    levels = found.index.iloc[: count + 1]
+    if levels.iloc[[0, -1]].isna().any():
         return None
     return Line(levels.ffill() / levels.iloc[0])
 
@@ -154,7 +158,7 @@ def compare(calendar: TradingDays) -> Comparison:
         }
         for costs in ORDER
     }
-    return Comparison(days, lines, index_line(days))
+    return Comparison(days, lines, index_levels(days[0], days[-1]).reindex(days))
 
 
 def spans(count: int) -> list[int]:
@@ -187,16 +191,29 @@ def table(found: Comparison, ledger: str, count: int) -> pd.DataFrame:
     """One ledger's two books and the index; the holding rule has no stop to count."""
     rows = {name: row(line, count) for name, line in found.lines[ledger].items()}
     rows[RULE.name]["stops"] = np.nan
-    if found.index is not None:
-        rows[INDEX] = row(found.index, count)
+    index = index_line(found, count)
+    if index is not None:
+        rows[INDEX] = row(index, count)
     return pd.DataFrame.from_dict(rows, orient="index", columns=COLUMNS)
+
+
+def _apart(one: Line, other: Line, count: int) -> Values:
+    first, second = (line.worth.iloc[: count + 1].pct_change().iloc[1:] for line in (one, other))
+    return np.asarray(first - second, dtype="float64")
+
+
+def over_index(found: Comparison, ledger: str, count: int) -> float:
+    """The technical book's daily net returns less TAIEX_TR's, summed in %; NaN without it."""
+    index = index_line(found, count)
+    if index is None:
+        return np.nan
+    return 100 * float(_apart(found.lines[ledger][TECHNICAL], index, count).sum())
 
 
 def gap(found: Comparison, ledger: str, count: int) -> dict[str, float]:
     """Daily net return of the technical book less H70/N30's: sum and mean in %, Newey-West t."""
     books = found.lines[ledger]
-    daily = [books[name].worth.iloc[: count + 1].pct_change().iloc[1:] for name in books]
-    difference = (daily[0] - daily[1]).to_numpy(dtype=np.float64)
+    difference = _apart(books[TECHNICAL], books[RULE.name], count)
     t = newey_west_t(difference, NW_LAG) if count >= SAMPLE_DAYS else np.nan
     return {
         "sum": 100 * float(difference.sum()),
