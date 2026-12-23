@@ -73,10 +73,10 @@
     return rows.filter(row => row.date <= bar.last && (prevLast === null ? row.date >= bar.date : row.date > prevLast));
   }
 
-  const barHtml = () => '<div class="tech-bar tech-fc-bar" id="tech-fc-bar">' +
+  const barHtml = extra => '<div class="tech-bar tech-fc-bar" id="tech-fc-bar">' +
     '<div class="seg" id="tech-fc-h" role="group" aria-label="預測天期">' + HORIZONS.map(h => '<button type="button" data-fc-h="' + h + '" aria-pressed="false" disabled>' + h + ' 日</button>').join('') + '</div>' +
     '<label><input type="checkbox" data-fc="fan" checked> 預測扇形</label>' +
-    '<label><input type="checkbox" data-fc="past"> 過去預測</label>' +
+    '<label><input type="checkbox" data-fc="past"> 過去預測</label>' + (extra || '') +
     '<select id="tech-compare" aria-label="比較">' + COMPARES.map(([key, text]) => '<option value="' + key + '">' + text + '</option>').join('') + '</select>' +
     '<input type="text" id="tech-compare-code" maxlength="10" placeholder="股票代號" aria-label="比較的股票代號" hidden>' +
     '<button type="button" class="ghost" data-fc-act="shot">截圖</button>' +
