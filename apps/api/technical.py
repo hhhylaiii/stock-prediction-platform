@@ -24,7 +24,7 @@ from apps.research.models import (
     TechnicalTrade,
 )
 from apps.research.technical.models import TechnicalBook
-from apps.research.technical.position import CAP, CHECK_EVERY
+from apps.research.technical.position import CAP, CHECK_EVERY, until_check
 
 SHOWN = 10
 LIST_FIELDS = (
@@ -99,16 +99,12 @@ def trade_day(shown: TechnicalBookDay, calendar: TradingDays) -> date:
     return _after(shown.signal_date, 1, calendar) or shown.trade_date
 
 
-def moved_check(
-    check: str | None, listed: date, trade: date, calendar: TradingDays
-) -> date | str | None:
-    """The next check, as many sessions after the actual trade day as after the stored one."""
-    if check is None or trade == listed:
-        return check
-    day = date.fromisoformat(check)
-    return _after(
-        trade, sum(session > listed for session in calendar.between(listed, day)), calendar
-    )
+def check_day(action: Row, entered: date, trade: date, calendar: TradingDays) -> date | None:
+    """A kept holding's next check, counted by the book's own rule from the actual trade day."""
+    if action["next_check_date"] is None:
+        return None
+    age = len(calendar.between(entered, trade)) - 1
+    return _after(trade, until_check(age, action["check_deferred"]), calendar)
 
 
 def trade_part(trade: TechnicalTrade, day: date, prices: Prices, calendar: TradingDays) -> Row:
@@ -154,13 +150,15 @@ def holding_part(
 ) -> Row:
     """What the next open does with a holding, its trade and, while in the pool, its signal."""
     day, trades_on = shown.signal_date, trade_day(shown, calendar)
-    check = moved_check(action["next_check_date"], shown.trade_date, trades_on, calendar)
     pool: Row = {"rank_pct": None, "tags": [], "support": None, "resistance": None}
     if signal is not None:
         part = signal_part(signal, prices, True)
         pool = {field: part[field] for field in pool}
     if trade is None:
         raise ValueError(f"{action['stock_id']} is held on {day} without an open trade")
+    check = action["next_check_date"]
+    if trades_on != shown.trade_date:
+        check = check_day(action, trade.entry_date, trades_on, calendar)
     return {
         **{field: action[field] for field in ACTION_FIELDS},
         "next_check_date": check,
