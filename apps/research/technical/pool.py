@@ -7,7 +7,13 @@ import numpy as np
 import numpy.typing as npt
 import pandas as pd
 
-from apps.research.technical.features import FEATURES, Values, filled_bars, score_features
+from apps.research.technical.features import (
+    FEATURES,
+    Bars,
+    Values,
+    filled_bars,
+    score_features,
+)
 from apps.research.technical.model import Matrix, ModelError, Rows
 from apps.research.technical.targets import (
     Dates,
@@ -61,24 +67,61 @@ def _locked(panel: pd.DataFrame) -> pd.Series:
 
 
 def _grids(
-    panel: pd.DataFrame, days: Dates
+    panel: pd.DataFrame, days: Dates, **more: pd.Series
 ) -> tuple[npt.NDArray[np.str_], dict[str, pd.DataFrame]]:
     """Each needed column as a day-by-listing frame on every given day."""
+    if not (days[1:] > days[:-1]).all():
+        raise ModelError("the days must be in order, each once")
+    if not np.isin(panel["date"].to_numpy(dtype="datetime64[D]"), days).all():
+        raise ModelError("the panel has a day that is not among the given days")
     bar = traded(panel)
     columns = {
         **{name: panel[name] for name in (*PRICES, "volume")},
-        "pool": pool_mask(panel),
         "traded": bar,
         "sellable": bar & ~_locked(panel),
         "limit_up_open": panel["limit_up_open"],
+        **more,
     }
     keyed = pd.DataFrame(columns).set_index([pd.DatetimeIndex(panel["date"]), listing_keys(panel)])
     wide = {name: keyed[name].unstack().reindex(pd.DatetimeIndex(days)) for name in columns}
-    return np.asarray(wide["pool"].columns, dtype=np.str_), wide
+    return np.asarray(wide["traded"].columns, dtype=np.str_), wide
 
 
 def _flags(frame: pd.DataFrame) -> Mask:
     return np.asarray(frame.eq(True), dtype=bool)
+
+
+def _bars(wide: dict[str, pd.DataFrame]) -> list[Bars]:
+    grids = [wide[name].to_numpy(dtype="float64") for name in (*PRICES, "volume")]
+    return [filled_bars(*(grid[:, at] for grid in grids)) for at in range(grids[0].shape[1])]
+
+
+def _returns(wide: dict[str, pd.DataFrame], opens: Values, closes: Values) -> Values:
+    """What each signal day's purchase made; NaN when it could not be bought or is not settled."""
+    return np.where(
+        buyable_next(_flags(wide["traded"]), _flags(wide["limit_up_open"])),
+        forward_returns(opens, closes, _flags(wide["sellable"])),
+        np.nan,
+    )
+
+
+def settled_returns(panel: pd.DataFrame, days: Dates) -> pd.DataFrame:
+    """The return behind the target of every buyable, settled day, by date and stock."""
+    listings, wide = _grids(panel, days)
+    bars = _bars(wide)
+    opens, closes = (
+        np.column_stack([getattr(b, name) for b in bars]) for name in ("open", "close")
+    )
+    returns = _returns(wide, opens, closes)
+    rows, columns = np.nonzero(np.isfinite(returns))
+    stocks = np.char.rpartition(listings, ".")[:, 0]
+    return pd.DataFrame(
+        {
+            "date": days[rows].astype(object),
+            "stock_id": stocks[columns].astype(object),
+            "return": returns[rows, columns],
+        }
+    )
 
 
 def pool_part(panel: pd.DataFrame, days: Sequence[np.datetime64] | Dates, levels: Levels) -> Part:
@@ -87,24 +130,15 @@ def pool_part(panel: pd.DataFrame, days: Sequence[np.datetime64] | Dates, levels
     `levels` gives support and resistance from high, low and close grids.
     """
     given = np.asarray(days, dtype="datetime64[D]")
-    if not (given[1:] > given[:-1]).all():
-        raise ModelError("the days must be in order, each once")
-    if not np.isin(panel["date"].to_numpy(dtype="datetime64[D]"), given).all():
-        raise ModelError("the panel has a day that is not among the given days")
-    listings, wide = _grids(panel, given)
-    grids = [wide[name].to_numpy(dtype="float64") for name in (*PRICES, "volume")]
-    bars = [filled_bars(*(grid[:, at] for grid in grids)) for at in range(len(listings))]
+    listings, wide = _grids(panel, given, pool=pool_mask(panel))
+    bars = _bars(wide)
     opens, highs, lows, closes = (
         np.column_stack([getattr(bar, name) for bar in bars])
         for name in ("open", "high", "low", "close")
     )
     support, resistance = levels(highs, lows, closes)
     pool = _flags(wide["pool"])
-    returns = np.where(
-        buyable_next(_flags(wide["traded"]), _flags(wide["limit_up_open"])),
-        forward_returns(opens, closes, _flags(wide["sellable"])),
-        np.nan,
-    )
+    returns = _returns(wide, opens, closes)
     rows, columns = np.nonzero(pool.T)[::-1]
     features = np.empty((len(rows), len(FEATURES)), dtype="float32")
     for at, bar in enumerate(bars):
