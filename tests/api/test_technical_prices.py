@@ -1,9 +1,11 @@
 from datetime import date
+from decimal import Decimal
 
 import pytest
 
 from apps.api.technical_prices import BARS, LOOKBACK, Basis, Way, load_prices, on_tick
 from apps.market.calendar import TradingDays
+from apps.market.models import DailyPrice
 from tests.api.conftest import OCT_28, OCT_29, OCT_30, SESSIONS, add_bars, add_stock
 
 DAY = date(2026, 10, 30)
@@ -67,7 +69,10 @@ def test_bars_skip_untraded_days_and_stop_at_the_day(calendar_in_db: list[date])
     assert bars[-2]["close"] == pytest.approx((closes[-3] or 0) * 0.5)
     assert before.bars("9901")[-1]["date"] == OCT_28
     assert before.latest == {"9901": 1.0}
-    assert before.last_close("9901") == pytest.approx((closes[-3] or 0) * 0.5)
+    last = before.last_close("9901")
+    assert last is not None
+    assert last[0] == OCT_28
+    assert last[1] == pytest.approx((closes[-3] or 0) * 0.5)
 
 
 @pytest.mark.parametrize("calendar_start", [date(2026, 1, 1)])
@@ -81,4 +86,18 @@ def test_an_entry_older_than_the_window_still_finds_its_bar(calendar_in_db: list
     found = load_prices(["9901"], OCT_30, [entry], calendar)
 
     assert found.basis("9901", entry).factor == 0.8
-    assert found.last_close("9901") == 50.0
+    assert found.last_close("9901") == (entry, 50.0)
+
+
+@pytest.mark.parametrize("opened", [None, Decimal(0)])
+def test_a_close_without_an_open_is_a_halt(
+    calendar_in_db: list[date], opened: Decimal | None
+) -> None:
+    add_stock("9901")
+    add_bars("9901", [OCT_28, OCT_29, OCT_30], [100.0, 101.0, 140.0])
+    DailyPrice.objects.filter(stock_id="9901", date=OCT_30).update(open=opened)
+
+    found = load_prices(["9901"], OCT_30, [], TradingDays.from_db())
+
+    assert found.last_close("9901") == (OCT_29, 101.0)
+    assert found.bars("9901")[-1]["date"] == OCT_29

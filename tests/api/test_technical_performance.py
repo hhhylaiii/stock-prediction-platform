@@ -94,6 +94,17 @@ def test_the_index_starts_with_the_books_and_blanks_a_missing_close(
     assert (index["return"], index["max_drawdown"]) == (-0.05, -0.05)
 
 
+def test_the_index_has_no_return_until_the_last_day_s_close_is_in(
+    client: Client, two_fills: None
+) -> None:
+    add_closes({OCT_28: 20000.0, OCT_29: 20200.0})
+
+    index = live(client)["index"]
+
+    assert [point["value"] for point in index["points"]] == [1.0, 1.01, None]
+    assert (index["return"], index["max_drawdown"]) == (None, None)
+
+
 def test_without_the_first_close_the_whole_index_is_blank(client: Client, two_fills: None) -> None:
     add_closes({OCT_29: 20000.0, OCT_30: 19000.0})
 

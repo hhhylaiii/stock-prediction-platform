@@ -7,6 +7,8 @@ from playwright.sync_api import Page, Route, expect
 from pytest_django.live_server_helper import LiveServer
 
 from apps.etl.models import DataQualityLog
+from apps.market.calendar import TradingDays
+from apps.market.models import IndexDaily
 from apps.research.technical.tasks import FIT_CHECK, LIST_CHECK
 from tests.api.conftest import add_bars, add_stock
 from tests.e2e.conftest import XSS_NAME, Seed
@@ -25,6 +27,8 @@ from tests.technical_rows import (
 
 pytestmark = pytest.mark.e2e
 
+LATER = "2999-01-01T08:00:00+08:00"
+CHECK_NAMES = {LIST_CHECK: "技術選股清單", FIT_CHECK: "技術分數模型重訓"}
 NAMES = {"9901": "甲一", "9902": "乙二", "9903": "丙三", "9904": XSS_NAME}
 
 
@@ -100,17 +104,35 @@ def test_the_record_shows_both_books_the_index_and_how_far_it_is(
     expect(live.locator(".t-progress")).to_have_text(
         f"第 3／60 個訊號日，從 {days[-3]} 起。還不到 60 天，數字不能下結論。"
     )
-    table = live.locator(".t-table").first
+    table = live.locator(".t-results")
     expect(table.locator("thead th")).to_have_text(["", "折扣加滑價", "全額", "大盤含息"])
     expect(table.locator("tbody tr").nth(0).locator("td")).to_have_text(["+5.0%", "+3.0%", "−5.0%"])
     expect(table.locator("tbody tr").nth(1).locator("td")).to_have_text(["−2.0%", "−3.0%", "−5.9%"])
-    expect(table).to_contain_text("1／4 檔")
-    expect(table).to_contain_text("−3.12%")
+    more = live.locator("#technical-live-more")
+    expect(more.locator(".t-more")).to_be_hidden()
+    more.locator("> summary").click()
+    expect(more.locator(".t-more")).to_contain_text("1／4 檔")
+    expect(more.locator(".t-more")).to_contain_text("−3.12%")
     for line in ("discounted", "full", "index"):
         expect(live.locator(f"path.line-{line}")).to_have_count(1)
-    live.locator("details.history summary").click()
-    expect(live.locator("details .t-table tbody tr").first).to_have_text(
-        f"{days[-1]}1.05001.03000.9500"
+    more.locator("details summary").click()
+    expect(more.locator("details tbody tr").first).to_have_text(f"{days[-1]}1.05001.03000.9500")
+
+
+def test_an_index_close_that_is_not_in_yet_is_said_and_not_compared(
+    page: Page, live_server: LiveServer, days: list[date]
+) -> None:
+    full_day(days)
+    IndexDaily.objects.filter(date=days[-1]).delete()
+
+    visit(page, live_server)
+
+    live = page.locator("#technical-live")
+    expect(live.locator(".t-results tbody tr").nth(0).locator("td")).to_have_text(
+        ["+5.0%", "+3.0%", "—"]
+    )
+    expect(live.locator(".t-index-note")).to_have_text(
+        f"大盤含息 {md(days[-1])} 的收盤還沒進來，報酬與回撤先不顯示，免得和帳本比到不同天。"
     )
 
 
@@ -125,12 +147,15 @@ def test_the_backtest_stands_apart_with_both_runs_and_its_warnings(
         "折扣加滑價那本年化 +26.4%，最大回撤 −29.2%；同期大盤含息 +16.6%，最大回撤 −28.6%；"
         "2019、2023、2024 年輸給大盤。（第一次，兩次裡年化較低的那次）"
     )
+    expect(view.locator(".t-warning")).to_be_visible()
+    for part in ("runs", "tags", "sources"):
+        expect(page.locator(f"#technical-{part}")).not_to_have_attribute("open", "")
+        page.locator(f"#technical-{part} > summary").click()
     table = block.locator(".t-backtest")
     expect(table.locator("tbody tr").nth(0).locator("td")).to_have_text(
         ["+26.4%", "+34.6%", "+30.1%", "+38.5%", "+16.6%"]
     )
-    block.locator("summary", has_text="逐年報酬").click()
-    expect(block.locator(".t-years tbody tr").nth(3).locator("td")).to_have_text(
+    expect(table.locator("tbody tr").nth(5).locator("td")).to_have_text(
         ["+16.0%輸", "+22.9%輸", "+23.4%輸", "+30.6%", "+28.9%"]
     )
     tag = block.locator(".t-tagstats tbody tr").first
@@ -160,8 +185,8 @@ def test_each_holding_says_what_the_next_open_does(
     holdings = page.locator("#technical-holdings")
     expect(holdings.locator(".t-next")).to_have_text(
         [
-            f"續抱，{check} 檢查",
-            f"續抱，最早 {check} 檢查",
+            f"續抱，下次檢查 {check}",
+            f"續抱，下次檢查最早 {check}",
             f"{trade} 開盤賣：碰到停損但當天賣不掉，{md(days[-1])} 起待賣",
             f"{trade} 開盤賣：滿 20 日",
         ]
@@ -170,6 +195,9 @@ def test_each_holding_says_what_the_next_open_does(
     expect(holdings.locator(".t-card").nth(0).locator(".only")).to_have_count(0)
     expect(holdings.locator(".t-card").nth(1).locator(".only")).to_have_text("全額那本沒有")
     expect(holdings.locator(".full-only")).to_have_text("全額那本另外持有：9905 —。")
+    expect(holdings.locator(".t-card").nth(0)).to_contain_text("最晚")
+    expect(holdings.locator(".t-card").nth(0)).to_contain_text(f"{md(days[-1])} 收盤 110.00")
+    expect(holdings.locator(".t-card").nth(3)).not_to_contain_text("最晚")
     expect(holdings.locator(".t-card").nth(0).locator("svg.t-candles .bar")).to_have_count(30)
     expect(holdings.locator(".t-card").nth(0).locator("line.lv-entry_price")).to_have_count(1)
     assert page.evaluate("window.__xss") is None
@@ -186,11 +214,14 @@ def test_each_candidate_shows_its_levels_and_which_pool_ranked_it(
     expect(first).to_contain_text("候補 1")
     expect(first.locator(".held")).to_have_text("持有中")
     expect(first).to_contain_text("急跌長黑")
-    expect(first.locator(".t-score")).to_have_text("95.0%")
+    expect(first.locator(".t-score")).to_have_text("綜合分數 95.0")
     expect(first.locator(".t-levels")).to_contain_text("104.00 −5.5%")
     expect(first.locator(".t-levels")).to_contain_text("122.00 +10.9%")
     expect(first.locator(".t-levels")).to_contain_text(f"95.00 {md(days[-20])}")
     expect(first).to_contain_text("平台在全部可交易股票內 97.0%")
+    trade = after(days[-1])
+    check = TradingDays.from_db().shift(trade, 5)
+    expect(first).to_contain_text(f"{md(trade)} 買進的話，第一次檢查 {md(check)}。")
     expect(page.locator("#technical-candidates .t-card").nth(1)).to_contain_text("沒有 K 線資料")
     expect(page.locator("#view-technical")).not_to_contain_text("風險報酬")
 
@@ -245,8 +276,9 @@ def test_a_failed_morning_keeps_the_last_list_and_never_prints_the_raw_error(
     visit(page, live_server)
 
     expect(page.locator(".t-banner.failed")).to_have_text(
-        f"{md(days[-1])} 的清單沒有寫成：跑太久，超過時間上限。卡在 {md(days[-2])} 的清單。"
-        f"下一個早上會再試。下面是上一份成功的清單"
+        f"{md(days[-1])} 的清單沒有寫成：跑太久，超過時間上限。"
+        f"補跑停在 {md(days[-2])}，那天寫成後才會接著寫後面的日子。"
+        "下一個早上會再試。下面是上一份成功的清單"
         f"（{md(days[-2])} 收盤後，{md(days[-1])} 開盤用）。"
     )
     expect(page.locator("#technical-holdings .t-card")).to_have_count(1)
@@ -254,6 +286,104 @@ def test_a_failed_morning_keeps_the_last_list_and_never_prints_the_raw_error(
     expect(page.locator("#model-checks")).to_contain_text("技術選股清單")
     expect(page.locator("#model-checks")).to_contain_text("技術分數模型重訓")
     expect(page.locator("body")).not_to_contain_text("/srv/x.py")
+
+
+@pytest.mark.parametrize(
+    ("check", "severity", "detail", "dot", "text"),
+    [
+        (LIST_CHECK, "warning", {"reason": "started", "ends_by": LATER}, "idle", "執行中"),
+        (FIT_CHECK, "warning", {"reason": "started", "ends_by": LATER}, "idle", "執行中"),
+        (
+            LIST_CHECK,
+            "warning",
+            {"reason": "started", "ends_by": "2026-01-01T08:00:00+08:00", "alerted": True},
+            "warn",
+            "執行中斷，沒有記下結果。清單有沒有寫成，看技術選股頁；下一次執行會更新這筆紀錄。",
+        ),
+        (
+            FIT_CHECK,
+            "warning",
+            {"reason": "started", "ends_by": "2026-01-01T08:00:00+08:00"},
+            "warn",
+            "執行中斷，沒有記下結果。新模型有沒有換上，看技術選股頁的模型訓練日。",
+        ),
+        (
+            LIST_CHECK,
+            "warning",
+            {"reason": "error", "failed": "2026-01-05", "error": "at /srv/x.py"},
+            "warn",
+            "沒有完成：發生未預期的錯誤。補跑停在 1/5，那天寫成後才會接著寫後面的日子。"
+            "下一個早上會再試。",
+        ),
+        (
+            LIST_CHECK,
+            "warning",
+            {
+                "reason": "prices_incomplete",
+                "failed": "2026-01-05",
+                "missing": ["tpex.daily_price", "tpex.dividend_event", "else"],
+            },
+            "warn",
+            "沒有完成：那天的行情還沒到齊（上櫃日行情、上櫃除權息）。"
+            "補跑停在 1/5，那天寫成後才會接著寫後面的日子。下一個早上會再試。",
+        ),
+        (
+            LIST_CHECK,
+            "info",
+            {"notes": [{"pool": 1500, "scored": 1480}], "backfilled": True, "seconds": None},
+            "",
+            "完成，候選池 1,500 檔，有綜合分數 1,480 檔，開盤後才補記",
+        ),
+        (
+            LIST_CHECK,
+            "info",
+            {"notes": [{"pool": 500, "scored": 480}], "backfilled": False, "seconds": 41.26},
+            "",
+            "完成，候選池 500 檔，有綜合分數 480 檔，41.3 秒",
+        ),
+        (
+            FIT_CHECK,
+            "info",
+            {"first_signal": "2026-11-03", "seconds": 60.0},
+            "",
+            "完成，新模型從 2026-11-03 起使用，60.0 秒",
+        ),
+        (
+            FIT_CHECK,
+            "warning",
+            {"reason": "refused", "failed": "2026-01-05"},
+            "warn",
+            "新模型沒通過機械檢查，當月不再試，沿用舊模型。",
+        ),
+        (
+            FIT_CHECK,
+            "warning",
+            {"reason": "lock_busy", "failed": "2026-01-05"},
+            "warn",
+            "沒有完成：其他研究工作正在跑，這次讓開。沿用舊模型，當月前 5 個交易日內會再試。",
+        ),
+    ],
+)
+def test_the_model_page_says_how_a_technical_run_went(
+    page: Page,
+    live_server: LiveServer,
+    seeded: Seed,
+    check: str,
+    severity: str,
+    detail: dict[str, object],
+    dot: str,
+    text: str,
+) -> None:
+    DataQualityLog.objects.create(
+        date=seeded.last_session, check_name=check, severity=severity, detail=detail
+    )
+
+    page.goto(f"{live_server.url}/#models")
+
+    row = page.locator("#model-checks .check", has_text=CHECK_NAMES[check])
+    expect(row.locator(".muted.small")).to_have_text(text)
+    expect(row.locator("i")).to_have_class(dot)
+    expect(row).not_to_contain_text("/srv/x.py")
 
 
 def answer(page: Page, **data: object) -> None:
@@ -305,7 +435,11 @@ LISTED = {
         ),
         (
             {"state": "running", "reason": "started"},
-            "10/30 的清單還沒寫好，早上的工作完成後會更新。還沒有任何一份清單。",
+            "10/30 的清單正在產生，完成後會更新。還沒有任何一份清單。",
+        ),
+        (
+            {"state": "running"},
+            "10/30 的清單還沒開始寫，等今天早上的工作跑到這一步。還沒有任何一份清單。",
         ),
         (
             {"state": "failed", "reason": "morning", "failed_step": "predict"},
@@ -315,6 +449,17 @@ LISTED = {
         (
             {"state": "failed", "reason": "late", "failed_on": "2026-10-30"},
             "10/30 的清單沒有寫成：輪到時已經太晚，沒有開始。"
+            "下一個早上會再試。還沒有任何一份清單。",
+        ),
+        (
+            {
+                "state": "failed",
+                "reason": "prices_incomplete",
+                "failed_on": "2026-10-28",
+                "missing": ["missing_values.daily_price"],
+            },
+            "10/30 的清單沒有寫成：那天的行情還沒到齊（日行情缺太多）。"
+            "補跑停在 10/28，那天寫成後才會接著寫後面的日子。"
             "下一個早上會再試。還沒有任何一份清單。",
         ),
         (
@@ -389,12 +534,14 @@ def test_the_stock_page_tells_the_holding_and_how_each_past_trade_left(
     trade = after(days[-1])
     expect(block.locator(".t-stock-now")).to_have_text(
         f"折扣加滑價那本持有中（{md(days[-2])} 進場，未扣成本報酬 +10.0%）："
-        f"續抱，{md(after(trade))} 檢查。"
-        f"在 {md(days[-1])} 的候選清單，候補 1，綜合分數 95.0%。"
+        f"續抱，下次檢查 {md(after(trade))}。"
+        f"在 {md(days[-1])} 的候選清單，候補 1，綜合分數 95.0。"
     )
     rows = block.locator("tbody tr")
     expect(rows).to_have_count(2)
-    expect(rows.nth(0)).to_contain_text("待賣 2 個交易日後賣出（原因：停損）")
+    expect(rows.nth(0)).to_contain_text(
+        "待賣 2 個交易日後賣出（原因：停損），用當天開盤價，不是停損價"
+    )
     expect(rows.nth(0).locator("td").nth(4)).to_have_text("−7.12%")
     expect(rows.nth(0).locator("td").nth(5)).to_have_text("沒有買")
     expect(rows.nth(1)).to_contain_text("下市，依最後收盤價結算，沒有出場價")

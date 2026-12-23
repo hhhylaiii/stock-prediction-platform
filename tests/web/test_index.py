@@ -1,5 +1,10 @@
+from pathlib import Path
+
 import pytest
+from django.contrib.staticfiles import finders
 from django.test import Client
+
+from apps.research.tasks import STEPS
 
 VIEWS = ("view-today", "view-stock", "view-technical", "view-models")
 ASSETS = (
@@ -70,3 +75,10 @@ def test_prefs_load_blocking_in_the_head_before_any_other_script(client: Client)
     assert tag in head
     assert head.index("<script") == head.index(tag)
     assert head.index('rel="stylesheet"') < head.index(tag)
+
+
+def test_the_technical_page_names_every_step_a_morning_can_stop_at() -> None:
+    source = Path(str(finders.find("web/technical.js"))).read_text(encoding="utf-8")
+    named = next(line for line in source.splitlines() if "const STEPS" in line)
+
+    assert [step for step in STEPS if f" {step}: '" not in named] == []

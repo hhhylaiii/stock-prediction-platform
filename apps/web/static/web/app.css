@@ -276,4 +276,5 @@ footer .wrap{padding:24px 40px 40px;color:var(--ink-3);font-size:12px;border-top
 .t-later{margin-top:28px}
 .t-warning,.t-headline{margin:10px 0 0;max-width:80ch}
 .t-warning{padding:10px 12px;border-left:3px solid var(--warn);background:var(--surface);border-radius:4px;font-size:13px}
+.t-score.combined{font-size:13px;color:var(--ink-2)}
 .t-behind{margin-left:6px;color:var(--ink-3);font-size:12px}

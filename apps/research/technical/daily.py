@@ -3,14 +3,16 @@
 from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import date
+from typing import Any
 
 from django.db import transaction
-from django.db.models import Max, Min
+from django.db.models import Max, Min, QuerySet
 from django.utils import timezone
 
 from apps.market.calendar import TradingDays
 from apps.research.columns import BookPhase
 from apps.research.models import TechnicalBookDay, TechnicalModel
+from apps.research.price_gate import require_prices
 from apps.research.technical.daybook import (
     BOOKS,
     Ahead,
@@ -20,6 +22,7 @@ from apps.research.technical.daybook import (
     write_list,
 )
 from apps.research.technical.listing import day_signals, platform_scores
+from apps.research.technical.models import TechnicalBook
 from apps.research.technical.store import load, model_on
 
 
@@ -60,8 +63,30 @@ def is_due(session: date) -> bool:
     return first is not None and first <= session and (last is None or last < session)
 
 
+def written_besides(said: QuerySet[Any]) -> list[Written]:
+    """What each committed day wrote, read back from its rows, leaving out the days named."""
+    days = TechnicalBookDay.objects.filter(book=TechnicalBook.FULL)
+    lists = days.filter(phase=BookPhase.LIST).exclude(signal_date__in=said).order_by("signal_date")
+    fills = days.filter(phase=BookPhase.FILL, trade_date__in=lists.values("signal_date"))
+    filled = dict(fills.values_list("trade_date", "signal_date"))
+    return [
+        Written(
+            row.signal_date,
+            filled.get(row.signal_date),
+            row.backfilled,
+            row.pool_count or 0,
+            row.scored_count or 0,
+        )
+        for row in lists
+    ]
+
+
 def _write_day(signal: date, last: date | None, calendar: TradingDays) -> Written:
-    """Fill the last list on this day's prices, then list this day, in one transaction."""
+    """Fill the last list on this day's prices, then list this day, in one transaction.
+
+    The morning's gate saw only its own session, so a day caught up is checked here.
+    """
+    require_prices(signal)
     model = model_on(signal)
     if model is None:
         raise ValueError(f"no technical model scores {signal}")

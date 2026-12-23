@@ -8,6 +8,7 @@ from django.test import Client
 from apps.api import technical_state
 from apps.etl.models import DataQualityLog
 from apps.research import markers
+from apps.research import tasks as research_tasks
 from apps.research.technical import tasks
 from tests.api.conftest import NOV_2, OCT_28, OCT_29, OCT_30, envelope_of, taipei
 from tests.technical_rows import add_lists, add_model
@@ -47,7 +48,9 @@ def test_the_codes_are_the_research_layer_s_own() -> None:
 
     assert technical_state.LIST_CHECK == tasks.LIST_CHECK
     assert technical_state.STARTED == markers.STARTED
+    assert technical_state.MORNING_CHECK == research_tasks.MORNING_CHECK
     assert known - {tasks.REFUSED} <= technical_state.FAILURES
+    assert {tasks.CONCURRENT, tasks.LATE, tasks.NOT_QUEUED} <= technical_state.FAILURES
 
 
 @time_machine.travel(AFTER, tick=False)
@@ -228,3 +231,22 @@ def test_a_calendar_that_ended_is_an_error_not_a_state(client: Client, live: Non
 
     assert response.status_code == 503
     assert envelope_of(response)["success"] is False
+
+
+@time_machine.travel(MORNING, tick=False)
+def test_a_day_waiting_for_prices_names_only_the_known_ones(client: Client, live: None) -> None:
+    said = ["tpex.dividend_event", "secret path /srv/x", 7, "tpex.daily_price"]
+    note(LIST, WARNING, reason="prices_incomplete", failed="2026-10-28", missing=said)
+
+    data = signals(client)
+
+    assert told(data) == ("failed", "prices_incomplete", "2026-10-28", "2026-10-29")
+    assert data["missing"] == ["tpex.daily_price", "tpex.dividend_event"]
+
+
+@time_machine.travel(MORNING, tick=False)
+@pytest.mark.parametrize("said", [None, "tpex.daily_price", {"tpex.daily_price": 1}])
+def test_a_missing_that_is_no_list_names_nothing(client: Client, live: None, said: object) -> None:
+    note(LIST, WARNING, reason="prices_incomplete", failed="2026-10-28", missing=said)
+
+    assert signals(client)["missing"] == []

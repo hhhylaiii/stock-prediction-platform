@@ -162,6 +162,7 @@ def test_a_holding_joins_its_trade_its_action_and_its_day(client: Client) -> Non
         "stop": 94.2,
         "target_ref": 111.5,
         "last_price": 110.0,
+        "last_price_date": "2026-10-30",
         "return_pct": 0.1,
         "days_held": 2,
         "last_exit_date": SESSIONS[SESSIONS.index(OCT_28) + CAP].isoformat(),
@@ -299,6 +300,15 @@ def test_a_halted_holding_keeps_its_last_close(client: Client) -> None:
     [row] = day_of(client)["holdings"]
 
     assert (row["last_price"], row["return_pct"], row["days_held"]) == (95.0, -0.05, 2)
+    assert row["last_price_date"] == "2026-10-29"
+
+
+def test_the_list_names_the_first_check_of_a_stock_bought_on_its_trade_day(
+    client: Client,
+) -> None:
+    add_lists(OCT_30, NOV_2)
+
+    assert day_of(client)["first_check_date"] == "2026-11-09"
 
 
 def test_a_cap_past_the_calendar_is_left_out(client: Client) -> None:

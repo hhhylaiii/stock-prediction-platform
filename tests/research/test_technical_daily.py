@@ -10,12 +10,14 @@ import pytest
 from celery.exceptions import SoftTimeLimitExceeded
 from django.core.management import call_command
 from django.core.management.base import CommandError
-from django.db.models import QuerySet
+from django.db.models import F, QuerySet
 from django.test import override_settings
 
-from apps.etl.models import DataQualityLog
+from apps.etl.models import DataQualityLog, EtlRun
+from apps.etl.quality import MISSING
 from apps.market.calendar import TradingDays
-from apps.research import tasks
+from apps.market.models import DailyPrice
+from apps.research import markers, tasks
 from apps.research.models import (
     TechnicalBookDay,
     TechnicalModel,
@@ -63,7 +65,7 @@ def frozen() -> TradingDays:
     rng = np.random.default_rng(9)
     for row in range(FROZEN, len(DAYS)):
         predict(DAYS[row], dict(zip(STOCKS, rng.random(len(STOCKS)).tolist(), strict=True)))
-    call_command("technical_fit", date=DAYS[FROZEN].isoformat(), stdout=StringIO())
+    training.fit_through(DAYS[FROZEN], calendar)
     return calendar
 
 
@@ -146,16 +148,17 @@ def test_missed_days_are_caught_up_as_the_mornings_would_have_written_them(
     assert [d.trade_date for d in fills.order_by("signal_date")] == DAYS[FIRST + 1 : FIRST + 5]
     assert marker(FIRST + 3).detail["backfilled"] is True
     assert marker(FIRST + 3).severity == Severity.INFO
+    assert marker(FIRST + 3).detail["seconds"] >= 0
     last = marker(FIRST + 5).detail
     assert last["backfilled"] is False
     assert last["listed"] == [day.isoformat() for day in DAYS[FIRST + 1 : FIRST + 6]]
 
 
 def test_nothing_happens_before_the_first_model_s_first_day(at: Callable[..., None]) -> None:
-    save_history()
+    calendar = save_history()
     at(FIRST)
     assert run(FIRST) == "not started"
-    call_command("technical_fit", date=DAYS[FROZEN].isoformat(), stdout=StringIO())
+    training.fit_through(DAYS[FROZEN], calendar)
     assert run(FROZEN) == "not started"
     with override_settings(RESEARCH_SCHEDULE_ENABLED=False):
         assert run(FIRST) == fit(FIRST) == "disabled"
@@ -191,6 +194,7 @@ def test_a_day_stopped_half_way_leaves_no_row_and_is_caught_up_the_next_morning(
     row = marker(FIRST + 1)
     assert row.severity == Severity.WARNING
     assert (row.detail["reason"], row.detail["failed"]) == (code, DAYS[FIRST + 1].isoformat())
+    assert "missing" not in row.detail
     assert row.detail["listed"] == []
     assert sent == [(DAYS[FIRST + 1], technical.LIST_CHECK, Severity.WARNING)]
     assert not holds_lock()
@@ -225,6 +229,119 @@ def test_the_days_done_before_a_stuck_one_are_kept(
     detail = marker(FIRST + 3).detail
     assert detail["failed"] == DAYS[FIRST + 2].isoformat()
     assert detail["listed"] == [DAYS[FIRST].isoformat(), DAYS[FIRST + 1].isoformat()]
+
+
+def gone(row: int, source: str, dataset: str) -> Callable[[], None]:
+    """Takes one run's day away; the returned call lands it again."""
+    EtlRun.objects.filter(source=source, dataset=dataset).update(end_date=DAYS[row - 1])
+    later = EtlRun.objects.create(
+        source=source,
+        dataset=dataset,
+        start_date=DAYS[row + 1],
+        end_date=DAYS[-1],
+        status="success",
+    )
+
+    def again() -> None:
+        EtlRun.objects.filter(pk=later.pk).update(start_date=DAYS[row])
+
+    return again
+
+
+def checked(row: int, table: str) -> Callable[[], None]:
+    """The quality check of a day that found most of a table's stocks missing."""
+    markers.record(DAYS[row], MISSING, Severity.ERROR, {"table": table}, alert=False)
+    return lambda: markers.record(DAYS[row], MISSING, Severity.INFO, {"table": table})
+
+
+@pytest.mark.parametrize(
+    ("lose", "missing"),
+    [
+        (lambda row: gone(row, "tpex", "daily_price"), ["tpex.daily_price"]),
+        (lambda row: gone(row, "twse", "daily_price"), ["twse.daily_price"]),
+        (lambda row: gone(row, "tpex", "dividend_event"), ["tpex.dividend_event"]),
+        (lambda row: gone(row, "twse", "dividend_event"), ["twse.dividend_event"]),
+        (lambda row: checked(row, "daily_price"), ["missing_values.daily_price"]),
+    ],
+)
+def test_a_missed_day_waits_until_its_own_prices_are_complete(
+    lose: Callable[[int], Callable[[], None]],
+    missing: list[str],
+    frozen: TradingDays,
+    at: Callable[..., None],
+) -> None:
+    """One market's bars can be missing on a day the later morning's gate never looks at."""
+    at(FIRST)
+    run(FIRST)
+    before = stored()
+    land_again = lose(FIRST + 1)
+    at(FIRST + 2)
+
+    assert run(FIRST + 2) == "prices_incomplete"
+
+    assert stored() == before
+    detail = marker(FIRST + 2).detail
+    assert (detail["failed"], detail["missing"]) == (DAYS[FIRST + 1].isoformat(), missing)
+    land_again()
+    assert run(FIRST + 2) == "done"
+    assert stored() != before
+
+
+def test_a_missed_day_does_not_wait_for_data_the_books_never_read(
+    frozen: TradingDays, at: Callable[..., None]
+) -> None:
+    at(FIRST)
+    run(FIRST)
+    checked(FIRST + 1, "daily_chip")
+    at(FIRST + 2)
+    assert run(FIRST + 2) == "done"
+
+
+def test_a_day_run_again_after_a_rewrite_keeps_every_row_as_first_recorded(
+    frozen: TradingDays, at: Callable[..., None]
+) -> None:
+    for row in range(FIRST, FIRST + 4):
+        at(row)
+        run(row)
+
+    def whole() -> list[list[dict[str, Any]]]:
+        models = (TechnicalBookDay, TechnicalSignal, TechnicalTrade)
+        return [[*model.objects.order_by("pk").values()] for model in models]
+
+    before = whole()
+    DailyPrice.objects.filter(date__lte=DAYS[FIRST + 2]).update(adj_factor=F("adj_factor") * 0.9)
+    at(FIRST + 3, time(7, 30))
+    assert run(FIRST + 3) == "done"
+    assert list(daily.advance(DAYS[FIRST + 3], frozen)) == []
+    DataQualityLog.objects.all().delete()
+    assert run(FIRST + 3) == "done"
+
+    assert whole() == before
+
+
+@pytest.mark.parametrize("stopped", ["started", "timeout", None])
+def test_a_run_stopped_after_its_day_was_written_is_turned_to_done(
+    stopped: str | None, frozen: TradingDays, at: Callable[..., None], sent: Sent
+) -> None:
+    """None is a day caught up by a run that was killed before the day had any row."""
+    for row in (FIRST, FIRST + 1):
+        at(row)
+        run(row)
+    whole = marker(FIRST + 1).detail
+    left = {"reason": stopped}
+    DataQualityLog.objects.filter(date=DAYS[FIRST + 1]).delete()
+    if stopped is not None:
+        markers.record(DAYS[FIRST + 1], technical.LIST_CHECK, Severity.WARNING, left, alert=False)
+
+    at(FIRST + 2)
+    run(FIRST + 2)
+
+    settled = marker(FIRST + 1)
+    assert settled.severity == Severity.INFO
+    keys = ("listed", "filled", "backfilled", "notes")
+    assert {key: settled.detail[key] for key in keys} == {key: whole[key] for key in keys}
+    alert = (DAYS[FIRST + 1], technical.LIST_CHECK, Severity.WARNING)
+    assert sent == ([alert] if stopped == "started" else [])
 
 
 def test_a_missing_or_changed_model_file_stops_the_list(
@@ -463,7 +580,8 @@ def test_a_fit_that_fails_keeps_the_last_model_and_only_a_refusal_ends_the_month
 
     assert fit(start) == code
 
-    assert marker(start, technical.FIT_CHECK).detail["reason"] == code
+    detail = marker(start, technical.FIT_CHECK).detail
+    assert (detail["reason"], detail["failed"]) == (code, DAYS[start].isoformat())
     assert sent == [(DAYS[start], technical.FIT_CHECK, Severity.WARNING)]
     at(start + 1)
     kept = model_on(DAYS[start + 1])
@@ -555,6 +673,9 @@ def test_training_rows_do_not_depend_on_how_many_stocks_are_read_at_a_time() -> 
 
 def test_the_command_says_what_it_froze_and_refuses_a_closed_day(tmp_path: Path) -> None:
     save_history()
+    with pytest.raises(CommandError, match="not the latest session"):
+        call_command("technical_fit", date=DAYS[FROZEN].isoformat())
+    DailyPrice.objects.filter(date__gt=DAYS[FROZEN]).delete()
     out = StringIO()
     left = tmp_path / "technical" / ".technical-2025-01-01-x.tmp"
     left.parent.mkdir()

@@ -71,8 +71,21 @@ def gone_quiet(market: Market) -> Market:
     return replace(market, score=score, delist={3: 14})
 
 
+def locked_down(market: Market, day: int, k: int) -> Market:
+    """One stock opens and stays at limit down all day, below a stop 7.8% down."""
+    grids = {name: getattr(market, name).copy() for name in ("opens", "highs", "lows", "closes")}
+    limit = np.floor(grids["closes"][day - 1, k] * 0.9 / 0.1) * 0.1 + 0.1
+    fall = limit / grids["closes"][day, k]
+    for grid in grids.values():
+        grid[day:, k] *= fall
+        grid[day, k] = limit
+    atr = market.atr.copy()
+    atr[:day, k] = 0.026 * grids["closes"][day - 1, k]
+    return replace(market, atr=atr, **grids)
+
+
 def busy_market(ex: dict[tuple[int, int], float]) -> Market:
-    return with_dividends(gone_quiet(random_market()), ex)
+    return locked_down(with_dividends(gone_quiet(random_market()), ex), *LOCKED)
 
 
 def entries_of(market: Market) -> dict[int, list[int]]:
@@ -86,6 +99,7 @@ def entries_of(market: Market) -> dict[int, list[int]]:
     return found
 
 
+LOCKED = (30, 15)
 EX = {(25, 13): 0.9, (50, 14): 0.95, (11, 15): 0.95, (60, 9): 0.93}
 
 
@@ -188,9 +202,11 @@ def test_the_actions_of_a_list_are_what_the_next_open_does() -> None:
                     assert left == action["reason"], (fill.trade_date, stock)
                     assert action["next_check_date"] is action["next_check_kind"] is None
                 else:
+                    if stock in after and not after[stock]["owed"]:
+                        assert after[stock]["unchecked"] == action["check_deferred"]
                     assert sold.get(stock, "stop") in {"stop", "gap"}
                     assert action["next_check_date"] > fill.trade_date.isoformat()
-    sells = {("sell", reason) for reason in ("check", "cap", "delisted")}
+    sells = {("sell", reason) for reason in ("check", "cap", "delisted", "stop")}
     assert kinds >= {("keep", None), *sells}
 
 

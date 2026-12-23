@@ -84,7 +84,10 @@ def trades_part(cost: str) -> Row:
 
 
 def index_part(days: list[date]) -> Row:
-    """TAIEX_TR over the first day's close; a missing close blanks its day, the first one all."""
+    """TAIEX_TR over the first day's close; a missing close blanks its day, the first one all.
+
+    Without the last day's close there is no return, as the books' runs a day further.
+    """
     rows = IndexDaily.objects.filter(index_id=IndexId.TAIEX_TR, date__in=days)
     closes = {day: float(close) for day, close in rows.values_list("date", "close")}
     base = closes.get(days[0]) if days else None
@@ -93,7 +96,7 @@ def index_part(days: list[date]) -> Row:
         "points": [
             {"date": day, "value": rounded(value)} for day, value in zip(days, values, strict=True)
         ],
-        **growth([value for value in values if value is not None]),
+        **growth([] if values[-1:] == [None] else [value for value in values if value is not None]),
     }
 
 
