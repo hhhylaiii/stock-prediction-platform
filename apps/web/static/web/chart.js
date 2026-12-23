@@ -11,6 +11,7 @@
   const VIEW = global.TwpForecastView;
   const DRAW = global.TwpDraw;
   const FC = global.TwpForecast;
+  const PLAN = global.TwpPlan;
   const DRAW_GROUP = 'twp-draw';
 
   let drawRegistered = false;
@@ -29,7 +30,7 @@
   const paneHtml = ind => '<div class="tech-bar">' + segHtml('tech-period', '週期', PERIODS, 'period') + segHtml('tech-kind', '圖型', KINDS, 'kind') +
     segHtml('tech-basis', '價格基準', BASES, 'basis') + '<button type="button" class="ghost" id="tech-log" aria-pressed="false">對數座標</button></div>' +
     '<div class="tech-bar">' + segHtml('tech-range', '範圍', RANGES, 'range') + '<button type="button" class="ghost" id="tech-latest">回到最新</button></div>' +
-    FC.barHtml() + DRAW.barHtml() + IND.panelHtml(ind) + '<div class="tech-info" id="tech-info"></div><div class="tech-legend" id="tech-legend"></div><p class="note" id="tech-chip-note" role="status" hidden></p><p class="note" id="tech-status" role="status">載入中…</p>' +
+    FC.barHtml(PLAN.toggleHtml()) + PLAN.noteHtml() + DRAW.barHtml() + IND.panelHtml(ind) + '<div class="tech-info" id="tech-info"></div><div class="tech-legend" id="tech-legend"></div><p class="note" id="tech-chip-note" role="status" hidden></p><p class="note" id="tech-status" role="status">載入中…</p>' +
     '<div class="tech-stage">' + DRAW.toolsHtml() + '<div class="tech-chart" id="tech-chart" data-state="loading"></div></div><p class="note" id="tech-basis-note"></p>';
 
   function mount(pane, code) {
@@ -65,6 +66,7 @@
     IND.registerChips(lib);
     registerDraw(lib);
     VIEW.registerForecast(lib);
+    PLAN.register(lib);
     const axisName = () => (view.comparing() ? 'percentage' : opts.log ? 'logarithm' : 'normal');
     const applyAxis = () => chart.overrideYAxis({ paneId: 'candle_pane', name: axisName() });
     const view = VIEW.view({
@@ -72,6 +74,7 @@
       pane: pane,
       code: code,
       rightGap: RIGHT_GAP,
+      planGap: () => plan.dayGap(),
       period: () => opts.period,
       basis: () => opts.basis,
       span: () => (data.rows.length ? [data.rows[0].date, data.rows[data.rows.length - 1].date] : null),
@@ -81,6 +84,17 @@
       disposed: () => disposed
     });
     const fc = view.fc;
+    const plan = PLAN.controller({
+      chart: chart,
+      pane: pane,
+      code: code,
+      api: global.TwpApi,
+      period: () => opts.period,
+      basis: () => opts.basis,
+      anchor: () => data.anchor,
+      fitGap: () => chart.setOffsetRightDistance(view.gap()),
+      publish: () => publish()
+    });
     const pointsOf = overlay => overlay.points.map(p => ({ t: p.timestamp, v: p.value }));
     const modeOf = s => (s.magnet ? 'strong_magnet' : 'normal');
     const draw = DRAW.controller({
@@ -156,7 +170,7 @@
       host.dataset.from = list.length ? at(range.from).date : '';
       host.dataset.shownFrom = list.length ? at(Math.max(range.from, range.realFrom)).date : '';
       host.dataset.to = list.length ? at(range.to - 1).last : '';
-      Object.assign(host.dataset, inds.dataset(), draw.dataset(), fc.dataset(), view.dataset(list, range));
+      Object.assign(host.dataset, inds.dataset(), draw.dataset(), fc.dataset(), plan.dataset(), view.dataset(list, range));
       const drawn = chart.getOverlays({ groupId: DRAW_GROUP });
       host.dataset.drawingsShown = String(drawn.filter(o => o.visible).length);
       host.dataset.drawingsLocked = String(drawn.filter(o => o.lock).length);
@@ -237,6 +251,7 @@
           basisNote();
           draw.paint();
           fc.bars();
+          plan.bars();
           inds.drawEvents();
           inds.ensureChips();
         } else if (params.type === 'forward') {
@@ -248,6 +263,7 @@
           params.callback(bars, { forward: more(), backward: false });
           if (hover !== undefined) hover += bars.length;
           fc.bars();
+          plan.bars();
           inds.drawEvents();
           inds.ensureChips();
         } else {
@@ -280,12 +296,13 @@
 
     function fitRange(range) {
       const start = rangeStart(range, data.rows[data.rows.length - 1].date, data.first);
-      const width = (chart.getSize('candle_pane', 'main') || { width: host.clientWidth }).width - RIGHT_GAP;
+      const width = (chart.getSize('candle_pane', 'main') || { width: host.clientWidth }).width;
       let space = MIN_SPACE;
       for (const [period] of PERIODS) {
         opts.period = period;
         const room = period === 'day' && fc.dayFan() ? fc.dayFan() + 1 : 0;
-        space = width / Math.max(built().filter(bar => bar.last >= start).length + room, 1);
+        const bars = Math.max(built().filter(bar => bar.last >= start).length, 1);
+        space = Math.min((width - RIGHT_GAP) / (bars + room), (width - Math.max(RIGHT_GAP, period === 'day' ? plan.dayGap() : 0)) / bars);
         if (space >= MIN_SPACE) break;
       }
       reset();
@@ -344,11 +361,12 @@
     chart.setDataLoader({ getBars: getBars });
     publish();
     fc.start();
+    plan.start();
     const unwatchPrefs = global.TwpPrefs.onChange(() => { chart.setStyles(styles()); applyKind(); inds.restyle(); publish(); });
 
     return {
       show: () => chart.resize(),
-      destroy: () => { disposed = true; unwatchPrefs(); draw.destroy(); fc.destroy(); generation += 1; if (watcher) watcher.disconnect(); lib.dispose(host); }
+      destroy: () => { disposed = true; unwatchPrefs(); draw.destroy(); fc.destroy(); plan.destroy(); generation += 1; if (watcher) watcher.disconnect(); lib.dispose(host); }
     };
   }
 

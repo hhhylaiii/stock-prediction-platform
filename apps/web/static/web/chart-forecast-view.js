@@ -34,7 +34,7 @@
     const { chart } = ctx;
     let fanKey = '';
     let fanH = 0;
-    const gapFor = h => ctx.rightGap + (h ? (h + 1) * chart.getBarSpace().bar : 0);
+    const gapFor = h => Math.max(ctx.rightGap + (h ? (h + 1) * chart.getBarSpace().bar : 0), ctx.period() === 'day' ? ctx.planGap() : 0);
     const gap = () => gapFor(fanH);
     let comparing = null;
     let compareFrom = -1;
