@@ -90,6 +90,8 @@ def test_a_candidate_carries_its_scores_levels_and_bars(client: Client) -> None:
         "buy_order": 1,
         "listed": True,
         "held": False,
+        "is_new": None,
+        "plan": "buy",
         "tags": ["breakout"],
         "entry_ref": 110.0,
         "stop": 103.5,
@@ -401,7 +403,7 @@ def test_the_day_reads_the_same_number_of_times_for_one_stock_or_all(
         add_signal(OCT_30, stock, order)
     day_of(client)
 
-    with django_assert_num_queries(10):
+    with django_assert_num_queries(13):
         day_of(client)
 
 

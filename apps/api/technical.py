@@ -12,8 +12,9 @@ from apps.api.envelope import envelope
 from apps.api.params import DateQuery, parse
 from apps.api.sessions import load_calendar
 from apps.api.stocks import RATIO_DIGITS, require_stock
+from apps.api.technical_plan import LIMITS, compared_with, day_plan, is_new
 from apps.api.technical_prices import Prices, Way, load_prices, on_tick
-from apps.api.technical_state import standing
+from apps.api.technical_state import OWN_LIST, Standing, standing
 from apps.api.views import ReadOnlyView
 from apps.market.calendar import OutsideCalendarError, TradingDays
 from apps.market.models import StockMaster
@@ -167,16 +168,20 @@ def holding_part(
     }
 
 
-def full_holdings(day: date) -> list[str]:
-    """The stocks the full-cost book holds on the day's list, in its ledger's order."""
-    actions = (
+def full_actions(day: date) -> list[Row]:
+    """What the full-cost book does with its holdings on the day's list, in its ledger's order."""
+    rows = (
         TechnicalBookDay.objects.filter(
             book=TechnicalBook.FULL, phase=BookPhase.LIST, signal_date=day
         )
         .values_list("actions", flat=True)
         .first()
     )
-    return [action["stock_id"] for action in actions or []]
+    return rows or []
+
+
+def full_holdings(day: date) -> list[str]:
+    return [action["stock_id"] for action in full_actions(day)]
 
 
 def list_part(shown: TechnicalBookDay | None, calendar: TradingDays) -> Row:
@@ -197,12 +202,17 @@ def _entries(trades: Iterable[TechnicalTrade]) -> list[date]:
     return [trade.entry_date for trade in trades]
 
 
-def day_parts(shown: TechnicalBookDay | None, calendar: TradingDays) -> Row:
-    """The list's candidates and holdings, each stock with its last bars in one read."""
+def day_parts(at: Standing, calendar: TradingDays) -> Row:
+    """The list's plan, candidates and holdings, each stock with its last bars in one read.
+
+    An older list shown in place of a missing one gets no plan: its open is not the next one.
+    """
+    shown = at.shown
     if shown is None:
-        return {"candidates": [], "holdings": [], "full_only": []}
+        return {"plan": None, "compared": None, "candidates": [], "holdings": [], "full_only": []}
     day, actions = shown.signal_date, shown.actions or []
-    held, full = [action["stock_id"] for action in actions], full_holdings(day)
+    of_full = full_actions(day)
+    held, full = ([action["stock_id"] for action in rows] for rows in (actions, of_full))
     signals = {
         signal.stock_id: signal
         for signal in TechnicalSignal.objects.filter(
@@ -213,16 +223,24 @@ def day_parts(shown: TechnicalBookDay | None, calendar: TradingDays) -> Row:
         (signal for signal in signals.values() if listed(signal)),
         key=lambda signal: signal.buy_order or 0,
     )
+    plan = None
+    if at.state in OWN_LIST:
+        plan = day_plan(shown, trade_day(shown, calendar), of_full, candidates)
+    compared = compared_with(day)
     trades = open_trades(day, held)
     stocks = {*held, *(signal.stock_id for signal in candidates)}
-    names = names_of({*stocks, *full})
+    names = names_of({*stocks, *full, *(plan.stocks if plan else ())})
     prices = load_prices(stocks, day, _entries(trades.values()), calendar)
     return {
+        "plan": plan.fields(names) if plan else None,
+        "compared": compared.fields() if compared else None,
         "candidates": [
             {
                 "stock_id": signal.stock_id,
                 "name": names.get(signal.stock_id),
                 **signal_part(signal, prices, signal.stock_id in held),
+                "is_new": is_new(signal, compared),
+                "plan": plan.main.mark(signal.stock_id) if plan else None,
                 "bars": prices.bars(signal.stock_id),
             }
             for signal in candidates
@@ -250,8 +268,8 @@ class TechnicalSignalsView(ReadOnlyView):
         asked = parse(DateQuery, request).get("date")
         calendar = load_calendar()
         at = standing(calendar, asked)
-        data = {**at.fields(), **list_part(at.shown, calendar), **day_parts(at.shown, calendar)}
-        return envelope(data, {"date": asked, "shown": SHOWN})
+        data = {**at.fields(), **list_part(at.shown, calendar), **day_parts(at, calendar)}
+        return envelope(data, {"date": asked, "shown": SHOWN, **LIMITS})
 
 
 def closed_trades(stock: str) -> list[Row]:

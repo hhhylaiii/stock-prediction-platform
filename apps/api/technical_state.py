@@ -43,6 +43,7 @@ WAITED_FOR = (
     "tpex.dividend_event",
     "missing_values.daily_price",
 )
+OWN_LIST = ("ok", "empty")
 
 
 @dataclass(frozen=True)
