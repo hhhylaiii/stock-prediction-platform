@@ -59,6 +59,11 @@ class Basis:
         return {"base_date": self.day, "base_factor": self.factor, "latest_factor": self.latest}
 
 
+def _traded(row: dict[str, Any]) -> bool:
+    """Whether the stock traded that day; a close without an open is a halt, as in the books."""
+    return row["close"] is not None and (row["open"] or 0) > 0
+
+
 @dataclass(frozen=True)
 class Prices:
     """Each stock's stored bars through one day, oldest first, and its latest factor of all."""
@@ -74,11 +79,11 @@ class Prices:
         factor: float = row["adj_factor"]
         return float(row[column]) * factor / self.latest[row["stock_id"]]
 
-    def last_close(self, stock: str) -> float | None:
-        """The last traded close on the latest day's basis, carried over a halt."""
+    def last_close(self, stock: str) -> tuple[date, float] | None:
+        """The last traded close and its day, on the latest day's basis, carried over a halt."""
         for row in reversed(self.rows.get(stock, ())):
-            if row["close"] is not None:
-                return self._rebased(row, "close")
+            if _traded(row):
+                return row["date"], self._rebased(row, "close")
         return None
 
     def bars(self, stock: str) -> list[dict[str, Any]]:
@@ -86,7 +91,7 @@ class Prices:
         traded = [
             row
             for row in self.rows.get(stock, ())
-            if all(row[column] is not None for column in PRICE_COLUMNS)
+            if _traded(row) and all(row[column] is not None for column in PRICE_COLUMNS)
         ]
         return [
             {

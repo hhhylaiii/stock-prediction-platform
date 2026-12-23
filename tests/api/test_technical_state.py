@@ -8,6 +8,7 @@ from django.test import Client
 from apps.api import technical_state
 from apps.etl.models import DataQualityLog
 from apps.research import markers
+from apps.research import tasks as research_tasks
 from apps.research.technical import tasks
 from tests.api.conftest import NOV_2, OCT_28, OCT_29, OCT_30, envelope_of, taipei
 from tests.technical_rows import add_lists, add_model
@@ -47,7 +48,9 @@ def test_the_codes_are_the_research_layer_s_own() -> None:
 
     assert technical_state.LIST_CHECK == tasks.LIST_CHECK
     assert technical_state.STARTED == markers.STARTED
+    assert technical_state.MORNING_CHECK == research_tasks.MORNING_CHECK
     assert known - {tasks.REFUSED} <= technical_state.FAILURES
+    assert {tasks.CONCURRENT, tasks.LATE, tasks.NOT_QUEUED} <= technical_state.FAILURES
 
 
 @time_machine.travel(AFTER, tick=False)

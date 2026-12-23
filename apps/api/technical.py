@@ -24,7 +24,7 @@ from apps.research.models import (
     TechnicalTrade,
 )
 from apps.research.technical.models import TechnicalBook
-from apps.research.technical.position import CAP
+from apps.research.technical.position import CAP, CHECK_EVERY
 
 SHOWN = 10
 LIST_FIELDS = (
@@ -87,9 +87,9 @@ def signal_part(signal: TechnicalSignal, prices: Prices, held: bool) -> Row:
     }
 
 
-def _last_exit(entered: date, calendar: TradingDays) -> date | None:
+def _after(day: date, sessions: int, calendar: TradingDays) -> date | None:
     try:
-        return calendar.shift(entered, CAP)
+        return calendar.shift(day, sessions)
     except OutsideCalendarError:
         return None
 
@@ -107,10 +107,11 @@ def trade_part(trade: TechnicalTrade, day: date, prices: Prices, calendar: Tradi
         "entry_price": basis.shown(trade.entry_price),
         "stop": basis.shown(trade.stop, Way.DOWN),
         "target_ref": basis.shown(trade.target_ref, Way.UP),
-        "last_price": None if last is None else on_tick(last),
-        "return_pct": None if last is None or entry is None else ratio(last / entry - 1),
+        "last_price": None if last is None else on_tick(last[1]),
+        "last_price_date": None if last is None else last[0],
+        "return_pct": None if last is None or entry is None else ratio(last[1] / entry - 1),
         "days_held": len(calendar.between(trade.entry_date, day)) - 1,
-        "last_exit_date": _last_exit(trade.entry_date, calendar),
+        "last_exit_date": _after(trade.entry_date, CAP, calendar),
         **basis.fields(),
     }
 
@@ -160,12 +161,17 @@ def full_holdings(day: date) -> list[str]:
     return [action["stock_id"] for action in actions or []]
 
 
-def list_part(shown: TechnicalBookDay | None) -> Row:
+def list_part(shown: TechnicalBookDay | None, calendar: TradingDays) -> Row:
+    """The list's own fields; the first check is that of a stock bought on its trade day."""
     if shown is None:
-        return {**dict.fromkeys(LIST_FIELDS), "model": None}
+        return {**dict.fromkeys(LIST_FIELDS), "first_check_date": None, "model": None}
     run = shown.technical_run
     model = None if run is None else {"trained_to": run.train_end, "first_signal": run.first_signal}
-    return {**{field: getattr(shown, field) for field in LIST_FIELDS}, "model": model}
+    return {
+        **{field: getattr(shown, field) for field in LIST_FIELDS},
+        "first_check_date": _after(shown.trade_date, CHECK_EVERY, calendar),
+        "model": model,
+    }
 
 
 def _entries(trades: Iterable[TechnicalTrade]) -> list[date]:
@@ -225,7 +231,7 @@ class TechnicalSignalsView(ReadOnlyView):
         asked = parse(DateQuery, request).get("date")
         calendar = load_calendar()
         at = standing(calendar, asked)
-        data = {**at.fields(), **list_part(at.shown), **day_parts(at.shown, calendar)}
+        data = {**at.fields(), **list_part(at.shown, calendar), **day_parts(at.shown, calendar)}
         return envelope(data, {"date": asked, "shown": SHOWN})
 
 
