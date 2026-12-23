@@ -5,7 +5,9 @@
   const GROUP = 'twp-plan';
   const RANGE_ID = 'plan-range';
   const NARROW = 480;
-  const ROOM = { wide: 136, narrow: 112 };
+  const LABEL_SIZE = 12;
+  const LABEL_PAD = 3;
+  const LABEL_EDGE = 2;
   const LABEL_STEP = 18;
   const MARK_RISE = 24;
   const LOOKS = {
@@ -17,8 +19,14 @@
   };
 
   const priced = v => typeof v === 'number' && Number.isFinite(v);
-  const roomFor = width => (width < NARROW ? ROOM.narrow : ROOM.wide);
   const pctText = v => (v > 0 ? '+' : v < 0 ? '−' : '') + (Math.abs(v) * 100).toFixed(1) + '%';
+
+  function labelOf(line, width) {
+    const pct = line.pct !== null && width >= NARROW ? '（' + pctText(line.pct) + '）' : '';
+    return LOOKS[line.key].name + ' ' + fmt(line.value, 2) + pct;
+  }
+
+  const roomFor = (lines, width, measure) => Math.ceil(Math.max(...lines.map(line => measure(labelOf(line, width), LABEL_SIZE)))) + 2 * (LABEL_PAD + LABEL_EDGE);
 
   function linesOf(source, from, entry) {
     const share = v => (priced(v) && priced(entry) ? v / entry - 1 : null);
@@ -89,17 +97,15 @@
     }));
     const labels = spread(shown.map(item => {
       const last = item.steps[item.steps.length - 1];
-      const pct = item.line.pct !== null && right >= NARROW ? '（' + pctText(item.line.pct) + '）' : '';
-      const name = LOOKS[item.line.key].name;
       const newest = last === item.line.steps[item.line.steps.length - 1];
-      return { y: area.y(last.value), token: LOOKS[item.line.key].token, text: newest ? name + ' ' + fmt(item.line.value, 2) + pct : name };
+      return { y: area.y(last.value), token: LOOKS[item.line.key].token, text: newest ? labelOf(item.line, right) : LOOKS[item.line.key].name };
     }).filter(l => l.y >= 0 && l.y <= area.height), area.height);
     const text = (x, y, value, token, align) => ({
       type: 'text', ignoreEvent: true, attrs: { x: x, y: y, text: value, align: align, baseline: 'middle' },
-      styles: { color: color(token), size: 12, backgroundColor: alpha('bg', 0.85), borderColor: CLEAR, borderRadius: 2, paddingLeft: 3, paddingRight: 3, paddingTop: 1, paddingBottom: 1 }
+      styles: { color: color(token), size: LABEL_SIZE, backgroundColor: alpha('bg', 0.85), borderColor: CLEAR, borderRadius: 2, paddingLeft: LABEL_PAD, paddingRight: LABEL_PAD, paddingTop: 1, paddingBottom: 1 }
     });
     const mark = drawn.mark ? [text(area.x(drawn.mark.i), Math.max(LABEL_STEP / 2, area.y(drawn.mark.high) - MARK_RISE), '訊號日', 'model', 'center')] : [];
-    return zones.concat(paths, labels.map(l => text(right - 2, l.y, l.text, l.token, 'right')), mark);
+    return zones.concat(paths, labels.map(l => text(right - LABEL_EDGE, l.y, l.text, l.token, 'right')), mark);
   }
 
   let registered = false;
@@ -140,10 +146,20 @@
     const { chart, pane } = o;
     const state = { on: true, data: null, plan: null, fits: true, error: '', loading: false, drawn: null };
     let alive = true;
-    let gapKey = '';
+    let gap = 0;
 
     const ready = () => state.on && Boolean(state.plan) && state.fits;
-    const dayGap = () => (ready() ? roomFor((chart.getSize('candle_pane', 'main') || { width: NARROW }).width) : 0);
+    const width = () => (chart.getSize('candle_pane', 'main') || { width: 0 }).width;
+    const dayGap = () => (ready() ? roomFor(state.plan.lines, width(), o.measure) : 0);
+
+    function settle() {
+      if (!alive) return;
+      const bars = chart.getDataList().length;
+      const wanted = o.period() === 'day' ? dayGap() : 0;
+      if (!bars || !width() || wanted === gap || chart.getVisibleRange().to < bars) return;
+      gap = wanted;
+      o.fitGap();
+    }
 
     function noteText() {
       if (!state.on) return '';
@@ -185,15 +201,10 @@
       const bars = chart.getDataList();
       const day = o.period() === 'day' && bars.length > 0;
       if (day && state.plan) state.fits = matches(state.plan, bars);
-      const atEnd = chart.getVisibleRange().to >= bars.length;
       state.drawn = day && ready() ? drawnOf(bars) : null;
       chart.removeOverlay({ groupId: GROUP });
       setRange(state.drawn);
-      const key = state.drawn ? 'on' : '';
-      if (key !== gapKey) {
-        gapKey = key;
-        if (atEnd) o.fitGap();
-      }
+      settle();
       if (state.drawn) chart.createOverlay({ name: 'twpPlan', groupId: GROUP, lock: true, points: [{ timestamp: bars[bars.length - 1].timestamp, value: bars[bars.length - 1].close }], extendData: state.drawn });
       const note = pane.querySelector('#tech-plan-note');
       note.textContent = noteText();
@@ -227,6 +238,7 @@
       start: load,
       bars: draw,
       dayGap: dayGap,
+      resized: settle,
       destroy: () => { alive = false; },
       dataset: () => ({
         planKind: state.drawn ? state.plan.kind : '',

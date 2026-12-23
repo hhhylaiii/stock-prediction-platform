@@ -1,5 +1,5 @@
 import json
-from datetime import date
+from datetime import date, timedelta
 from itertools import pairwise
 from typing import Any
 
@@ -8,6 +8,7 @@ from django.utils import timezone
 from playwright.sync_api import Page, Route, expect
 from pytest_django.live_server_helper import LiveServer
 
+from apps.market.models import TradingCalendar
 from tests.api.conftest import add_bars, add_stock
 from tests.e2e.conftest import Seed
 from tests.e2e.test_holding_page import after
@@ -379,6 +380,161 @@ def test_the_zones_follow_the_theme_and_the_color_order(
     assert (colors["停利參考"], colors["停損"]) == (up, down)
 
 
+def test_the_zones_run_from_the_entry_to_the_stop_and_the_target(
+    page: Page, live_server: LiveServer, paid: tuple[date, ...]
+) -> None:
+    serve(page, answer(paid, signal=signal_of(paid)))
+    open_plan(page, live_server)
+    expect(chart(page)).to_have_attribute("data-plan-kind", "listed")
+
+    drawn = page.evaluate(DRAWN)
+    zones = [f["attrs"] | {"color": f["styles"]["color"]} for f in drawn if f["type"] == "rect"]
+    lines = {f["styles"]["color"]: f["attrs"]["coordinates"] for f in drawn if f["type"] == "line"}
+    entry = lines[page.evaluate("TwpChartTheme.color('model')")]
+
+    assert len(zones) == 4
+    for token, zone_pair in (("down", zones[:2]), ("up", zones[2:])):
+        edge = lines[page.evaluate(f"TwpChartTheme.color('{token}')")]
+        for n, zone in enumerate(zone_pair):
+            left, right = edge[2 * n], edge[2 * n + 1]
+            assert zone["color"] == page.evaluate(f"TwpChartTheme.alpha('{token}', 0.1)")
+            assert zone["x"] == pytest.approx(left["x"])
+            assert zone["x"] + zone["width"] == pytest.approx(right["x"])
+            ends = sorted((left["y"], entry[2 * n]["y"]))
+            assert [zone["y"], zone["y"] + zone["height"]] == pytest.approx(ends)
+            assert zone["height"] > 5
+
+
+def assert_labels_beside_the_bars(page: Page) -> None:
+    """The room right of the last bar holds the widest label and hardly more."""
+    room = page.evaluate("__chart.getOffsetRightDistance()")
+    texts = [f["attrs"]["text"] for f in page.evaluate(DRAWN) if f["type"] == "text"]
+    widest = page.evaluate(
+        "texts => Math.max(...texts.map(t => klinecharts.utils.calcTextWidth(t, 12)))", texts
+    )
+    assert widest + 8 <= room <= widest + 12
+
+
+@pytest.mark.parametrize(("width", "price"), [(390, 95.0), (1280, 95.0), (1280, 1460.0)])
+def test_the_room_fits_the_labels(
+    page: Page, live_server: LiveServer, paid: tuple[date, ...], width: int, price: float
+) -> None:
+    page.set_viewport_size({"width": width, "height": 844})
+    signal = {**signal_of(paid), "target_ref": price * 1.24, "stop": price * 0.88}
+    serve(page, answer(paid, signal={**signal, "entry_ref": price}))
+    open_plan(page, live_server)
+
+    expect(chart(page)).to_have_attribute("data-plan-kind", "listed")
+    assert_labels_beside_the_bars(page)
+
+
+def test_turning_a_phone_makes_room_for_the_longer_labels(
+    page: Page, live_server: LiveServer, paid: tuple[date, ...]
+) -> None:
+    page.set_viewport_size({"width": 390, "height": 844})
+    serve(page, answer(paid, signal=signal_of(paid)))
+    open_plan(page, live_server)
+    expect(chart(page)).to_have_attribute("data-plan-kind", "listed")
+    narrow = page.evaluate("__chart.getOffsetRightDistance()")
+
+    page.set_viewport_size({"width": 844, "height": 390})
+
+    page.wait_for_function("room => __chart.getOffsetRightDistance() > room", arg=narrow)
+    assert_labels_beside_the_bars(page)
+
+
+@pytest.fixture
+def long_history(paid: tuple[date, ...]) -> tuple[date, ...]:
+    """A stock with 260 weekday bars, enough to fill a phone at one pixel a bar."""
+    last = paid[-1]
+    days = [last - timedelta(days=n) for n in range(364)]
+    days = sorted(day for day in days if day.weekday() < 5)
+    known = set(TradingCalendar.objects.values_list("date", flat=True))
+    TradingCalendar.objects.bulk_create(
+        TradingCalendar(date=day, is_trading_day=True) for day in days if day not in known
+    )
+    add_stock(LONG)
+    add_bars(LONG, days, [100.0] * len(days))
+    return tuple(days)
+
+
+LONG = "9906"
+
+
+@pytest.mark.parametrize("listed", [True, False])
+def test_a_year_on_a_phone_stays_on_day_bars_with_its_plan(
+    page: Page, live_server: LiveServer, long_history: tuple[date, ...], listed: bool
+) -> None:
+    days = long_history
+    page.set_viewport_size({"width": 390, "height": 844})
+    signal = {**signal_of(days, listed), "base_factor": 1.0}
+    serve(page, answer(days, signal=signal), LONG)
+    open_plan(page, live_server, LONG)
+    expect(chart(page)).to_have_attribute("data-plan-kind", "listed" if listed else "levels")
+
+    page.locator("#tech-range [data-range='1y']").click()
+
+    expect(chart(page)).to_have_attribute("data-range", "1y")
+    expect(chart(page)).to_have_attribute("data-period", "day")
+    expect(chart(page)).to_have_attribute("data-plan-kind", "listed" if listed else "levels")
+    start = page.evaluate(f"TwpChart.rangeStart('1y', '{days[-1].isoformat()}', null)")
+    index = next(n for n, day in enumerate(days) if day.isoformat() >= start)
+    shown = date.fromisoformat(chart(page).get_attribute("data-shown-from") or "")
+    assert abs(days.index(shown) - index) <= 2
+
+
+def test_a_picked_range_keeps_its_first_day_when_the_plan_comes_and_goes(
+    page: Page, live_server: LiveServer, paid: tuple[date, ...]
+) -> None:
+    serve(page, answer(paid, signal=signal_of(paid)))
+    open_plan(page, live_server)
+    page.locator("[data-plan=show]").uncheck()
+    page.locator("#tech-range [data-range='3m']").click()
+    expect(chart(page)).to_have_attribute("data-range", "3m")
+    first = chart(page).get_attribute("data-shown-from") or ""
+
+    for action in ("check", "uncheck"):
+        getattr(page.locator("[data-plan=show]"), action)()
+        expect(chart(page)).to_have_attribute(
+            "data-plan-kind", "listed" if action == "check" else ""
+        )
+        shown = chart(page).get_attribute("data-shown-from") or ""
+        apart = paid.index(date.fromisoformat(shown)) - paid.index(date.fromisoformat(first))
+        assert abs(apart) <= 1, action
+
+
+def test_switching_off_while_scrolled_back_holds_the_view_and_frees_the_room_later(
+    page: Page, live_server: LiveServer, long_history: tuple[date, ...]
+) -> None:
+    signal = {**signal_of(long_history), "base_factor": 1.0}
+    serve(page, answer(long_history, signal=signal), LONG)
+    open_plan(page, live_server, LONG)
+    expect(chart(page)).to_have_attribute("data-plan-kind", "listed")
+    drag_right(page, 400)
+    page.wait_for_function("__chart.getVisibleRange().to < __chart.getDataList().length")
+    before = page.evaluate("__chart.getVisibleRange()")
+
+    page.locator("[data-plan=show]").uncheck()
+
+    expect(chart(page)).to_have_attribute("data-plan-kind", "")
+    assert page.evaluate("__chart.getVisibleRange()") == before
+    page.locator("#tech-period [data-period=week]").click()
+    expect(chart(page)).to_have_attribute("data-period", "week")
+    expect(chart(page)).to_have_attribute("data-state", "ready")
+    page.wait_for_function("__chart.getOffsetRightDistance() === 16")
+
+
+def test_a_holding_on_another_factor_is_not_drawn(
+    page: Page, live_server: LiveServer, paid: tuple[date, ...]
+) -> None:
+    held = {**position_of(paid), "base_factor": 0.9}
+    serve(page, answer(paid, signal=signal_of(paid), position=held))
+    open_plan(page, live_server)
+
+    expect(page.locator("#tech-plan-note")).to_contain_text("和圖上的 K 棒對不上")
+    expect(chart(page)).to_have_attribute("data-plan-steps", "")
+
+
 def test_labels_never_overlap_and_fit_a_phone(
     page: Page, live_server: LiveServer, paid: tuple[date, ...]
 ) -> None:
@@ -393,7 +549,7 @@ def test_labels_never_overlap_and_fit_a_phone(
     assert len(heights) == 5
     assert all(low - high >= 18 for high, low in pairwise(heights))
     assert next(f["attrs"]["text"] for f in figures) == "停利參考 117.80"
-    assert page.evaluate("__chart.getOffsetRightDistance()") == 112
+    assert_labels_beside_the_bars(page)
 
 
 def test_labels_near_an_edge_stay_inside_and_apart(
@@ -526,7 +682,7 @@ def test_the_plan_keeps_its_room_after_picking_a_range(
     page.locator("#tech-range [data-range='3m']").click()
 
     expect(chart(page)).to_have_attribute("data-range", "3m")
-    assert page.evaluate("__chart.getOffsetRightDistance()") == 136
+    assert_labels_beside_the_bars(page)
     start = page.evaluate(f"TwpChart.rangeStart('3m', '{paid[-1].isoformat()}', null)")
     index = next(n for n, day in enumerate(paid) if day.isoformat() >= start)
     shown = date.fromisoformat(chart(page).get_attribute("data-shown-from") or "")

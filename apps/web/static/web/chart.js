@@ -46,6 +46,7 @@
     let generation = 0;
     let disposed = false;
     let hover;
+    let planLimit = Infinity;
 
     const show = (text, isError) => { status.textContent = text; status.hidden = !text; status.setAttribute('role', isError ? 'alert' : 'status'); };
     if (!lib) {
@@ -74,7 +75,7 @@
       pane: pane,
       code: code,
       rightGap: RIGHT_GAP,
-      planGap: () => plan.dayGap(),
+      planGap: () => (opts.range ? Math.min(plan.dayGap(), planLimit) : plan.dayGap()),
       period: () => opts.period,
       basis: () => opts.basis,
       span: () => (data.rows.length ? [data.rows[0].date, data.rows[data.rows.length - 1].date] : null),
@@ -92,7 +93,11 @@
       period: () => opts.period,
       basis: () => opts.basis,
       anchor: () => data.anchor,
-      fitGap: () => chart.setOffsetRightDistance(view.gap()),
+      measure: lib.utils.calcTextWidth,
+      fitGap: () => {
+        if (opts.range) fitBars((paneWidth() - chart.getOffsetRightDistance()) / chart.getBarSpace().bar);
+        else chart.setOffsetRightDistance(view.gap());
+      },
       publish: () => publish()
     });
     const pointsOf = overlay => overlay.points.map(p => ({ t: p.timestamp, v: p.value }));
@@ -294,20 +299,31 @@
       chart.setStyles({ candle: { type: CANDLE_TYPE[opts.kind], area: { backgroundColor: area ? areaFill() : CLEAR } } });
     }
 
+    const paneWidth = () => (chart.getSize('candle_pane', 'main') || { width: host.clientWidth }).width;
+
+    function spaceFor(bars) {
+      const room = opts.period === 'day' && fc.dayFan() ? fc.dayFan() + 1 : 0;
+      return (paneWidth() - RIGHT_GAP) / (bars + room);
+    }
+
+    function fitBars(bars) {
+      const day = opts.period === 'day';
+      planLimit = Math.max(RIGHT_GAP, paneWidth() - bars * MIN_SPACE);
+      const space = Math.min(spaceFor(bars), (paneWidth() - (day ? view.gapFor(0) : RIGHT_GAP)) / bars);
+      chart.setBarSpace(Math.min(MAX_SPACE, Math.max(MIN_SPACE, space)));
+      chart.setOffsetRightDistance(day ? view.gapFor(fc.dayFan()) : RIGHT_GAP);
+    }
+
     function fitRange(range) {
       const start = rangeStart(range, data.rows[data.rows.length - 1].date, data.first);
-      const width = (chart.getSize('candle_pane', 'main') || { width: host.clientWidth }).width;
-      let space = MIN_SPACE;
+      let bars = 1;
       for (const [period] of PERIODS) {
         opts.period = period;
-        const room = period === 'day' && fc.dayFan() ? fc.dayFan() + 1 : 0;
-        const bars = Math.max(built().filter(bar => bar.last >= start).length, 1);
-        space = Math.min((width - RIGHT_GAP) / (bars + room), (width - Math.max(RIGHT_GAP, period === 'day' ? plan.dayGap() : 0)) / bars);
-        if (space >= MIN_SPACE) break;
+        bars = Math.max(built().filter(bar => bar.last >= start).length, 1);
+        if (spaceFor(bars) >= MIN_SPACE) break;
       }
       reset();
-      chart.setBarSpace(Math.min(MAX_SPACE, Math.max(MIN_SPACE, space)));
-      chart.setOffsetRightDistance(opts.period === 'day' ? view.gapFor(fc.dayFan()) : RIGHT_GAP);
+      fitBars(bars);
       chart.scrollToRealTime();
     }
 
@@ -352,7 +368,7 @@
     });
     chart.subscribeAction('onVisibleRangeChange', publish);
     host.addEventListener('mouseleave', () => { hover = undefined; showInfo(); });
-    const watcher = typeof ResizeObserver === 'function' ? new ResizeObserver(() => { chart.resize(); refresh(); }) : null;
+    const watcher = typeof ResizeObserver === 'function' ? new ResizeObserver(() => { chart.resize(); global.requestAnimationFrame(() => plan.resized()); refresh(); }) : null;
     if (watcher) watcher.observe(host);
 
     inds.applyAll();
