@@ -598,7 +598,7 @@ def test_a_backfilled_list_says_so(page: Page, live_server: LiveServer, seeded: 
 
     visit(page, live_server)
 
-    expect(page.locator(".backfilled")).to_have_text("這份清單是 11/2 開盤後才補記的，算法相同。")
+    expect(page.locator(".backfilled")).to_have_text("這份清單過了原訂的開盤時間才補記，算法相同。")
 
 
 def test_a_failed_read_shows_an_error_and_keeps_the_record(
