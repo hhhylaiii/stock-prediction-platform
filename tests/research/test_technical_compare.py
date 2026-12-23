@@ -19,6 +19,7 @@ from apps.research.holding import Rule, simulate
 from apps.research.holding_inputs import load_market, raw_opens, stored_scores
 from apps.research.management.commands import holding_sim, technical_report
 from apps.research.models import (
+    HoldingBookDay,
     LabelDaily,
     ModelRun,
     Prediction,
@@ -53,7 +54,7 @@ GONE, LAST_BAR = 5, 30
 SILENT = 7
 
 
-def platform(market: Market, quiet: tuple[int, ...] = ()) -> None:
+def platform(market: Market, calendar: TradingDays, quiet: tuple[int, ...] = ()) -> None:
     """Rank predictions on other scores than the technical list's, settled labels and the index."""
     rng = np.random.default_rng(4)
     run = ModelRun.objects.create(
@@ -84,6 +85,17 @@ def platform(market: Market, quiet: tuple[int, ...] = ()) -> None:
         for k, stock in enumerate(market.stocks)
         if at not in quiet and at < market.delist.get(k, len(market.days))
     )
+    HoldingBookDay.objects.bulk_create(
+        HoldingBookDay(
+            book="H70N30-C0",
+            signal_date=day,
+            phase="list",
+            trade_date=calendar.shift(day, 1),
+            status="no_prediction" if at in quiet else "listed",
+            held_before=0,
+        )
+        for at, day in enumerate(market.days)
+    )
     LabelDaily.objects.bulk_create(
         LabelDaily(stock_id=stock, date=day, horizon=5, untradable_t1=(at + 3 * k) % 17 == 0)
         for at, day in enumerate(market.days)
@@ -102,7 +114,7 @@ def lived(days: int, quiet: tuple[int, ...] = (SILENT,)) -> tuple[Market, Tradin
     market = with_dividends(market, ex)
     calendar = save(market, days)
     mornings(market, calendar)
-    platform(market, quiet)
+    platform(market, calendar, quiet)
     return market, calendar
 
 
@@ -110,6 +122,10 @@ def printed(name: str = "technical_report", *args: str) -> str:
     out = StringIO()
     call_command(name, *args, stdout=out)
     return out.getvalue()
+
+
+def index_rows(text: str) -> int:
+    return len(re.findall(rf"^{INDEX} +-?\d", text, flags=re.MULTILINE))
 
 
 def test_the_full_cost_holding_side_is_what_holding_sim_prints(
@@ -311,7 +327,10 @@ def test_the_report_prints_both_ledgers_with_the_discounted_one_first() -> None:
             "full: fees 0.1425% in, 0.4425% out, 0 tick"
         )
         assert part.count(f"\n{TECHNICAL} ") == part.count(f"\n{H70} ") == 2
-        assert part.count(f"\n{INDEX} ") == part.count("Newey-West t") == 2
+        assert index_rows(part) == part.count("Newey-West t") == 2
+        assert "they are not one return less the other" in part
+        assert "turnover in times a year; return is compounded" in part
+        assert "chosen on 2026-12-23" in part
         assert (
             part.count("discounted: fees 0.0399% in, 0.3399% out, 1 tick of slippage (main)\n") == 1
         )
@@ -346,6 +365,66 @@ def test_the_rank_ic_counts_the_signal_days_settled_by_the_last_fill() -> None:
     assert "days with an IC" not in text
 
 
+def test_predictions_stored_after_a_quiet_day_change_nothing_but_holding_sim(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    market, _ = lived(70)
+    monkeypatch.setattr(holding_sim, "SHADOW_START", market.days[0])
+    before, simulated = printed(), printed("holding_sim", "--source", "prediction")
+    late = Prediction.objects.filter(date=market.days[SILENT + 1])
+    rows = [
+        Prediction(
+            run_id=row.run_id,
+            stock_id=row.stock_id,
+            date=market.days[SILENT],
+            horizon=5,
+            score=1 - (row.score or 0),
+            in_universe=row.in_universe,
+        )
+        for row in late
+    ]
+    Prediction.objects.bulk_create(rows)
+
+    assert len(rows) > 20
+    assert printed() == before
+    assert printed("holding_sim", "--source", "prediction") != simulated
+    said = f"on the signals of {market.days[SILENT]} H70/N30 trades nothing: H70N30-C0 recorded"
+    assert before.count(said) == 2
+
+
+def test_a_quiet_signal_that_has_not_traded_yet_is_not_named() -> None:
+    lived(10, quiet=(9,))
+
+    assert "trades nothing" not in printed()
+
+
+def test_the_report_stops_where_the_holding_book_is_stuck() -> None:
+    market, calendar = lived(20)
+    stuck = HoldingBookDay.objects.filter(book="H70N30-C0", signal_date__gte=market.days[12])
+    whole = compare(calendar)
+    stuck.delete()
+
+    found, text = compare(calendar), printed()
+
+    assert found.days == market.days[:13]
+    for ledger, lines in found.lines.items():
+        for name, line in lines.items():
+            kept = whole.lines[ledger][name].worth.iloc[:13]
+            assert line.worth.tolist() == pytest.approx(kept.tolist())
+    assert text.startswith(f"H70N30-C0 has no list for {market.days[12]}, so nothing is compared")
+    assert f"12 trade days, 1.0 at the close of {market.days[0]}" in text
+
+
+def test_only_the_main_book_s_own_lists_count() -> None:
+    market, _ = lived(12)
+    HoldingBookDay.objects.update(book="H70N30-C0-20260302")
+
+    with pytest.raises(
+        CommandError, match=f"H70N30-C0 has no list for {market.days[0]}, the first"
+    ):
+        printed()
+
+
 def test_an_index_without_its_first_close_is_left_out() -> None:
     market, _ = lived(12)
     IndexDaily.objects.filter(date=market.days[0]).delete()
@@ -353,7 +432,8 @@ def test_an_index_without_its_first_close_is_left_out() -> None:
     text = printed()
 
     assert f"TAIEX_TR has no close on {market.days[0]}; left out" in text
-    assert text.count(INDEX) == 1
+    assert index_rows(text) == 0
+    assert f"less {INDEX}: sum" not in text
 
 
 def test_an_index_that_is_a_day_behind_is_left_out_of_that_span_only() -> None:
@@ -363,10 +443,10 @@ def test_an_index_that_is_a_day_behind_is_left_out_of_that_span_only() -> None:
     sample, whole = printed().split("64 trade days, ")
 
     assert f"TAIEX_TR has no close on {market.days[7]}; carried over" in sample
-    assert sample.count(f"\n{INDEX} ") == 3
+    assert index_rows(sample) == sample.count(f"less {INDEX}: sum") == 2
     behind = f"{market.days[7]}, {market.days[-1]}; left out"
     assert behind in whole
-    assert whole.count(INDEX) == 1
+    assert index_rows(whole) == whole.count(f"less {INDEX}: sum") == 0
 
 
 def test_the_report_writes_nothing() -> None:

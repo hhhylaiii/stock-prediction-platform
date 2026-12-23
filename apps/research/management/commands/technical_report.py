@@ -10,6 +10,7 @@ from apps.market.calendar import CalendarError, TradingDays
 from apps.research.shadow import RULE
 from apps.research.technical.compare import (
     INDEX,
+    MAIN_BOOK,
     ORDER,
     SAMPLE_DAYS,
     TECHNICAL,
@@ -30,6 +31,12 @@ TITLES = {
     for costs in ORDER
 }
 
+TABLE_NOTE = (
+    "return, annual, drawdown and win_rate in %, turnover in times a year; return is compounded "
+    "from the first close.\nThe lines under each table sum the daily differences: they are not one "
+    f"return less the other.\nThe prereg names no method for the difference from {INDEX}: this one "
+    "was chosen on 2026-12-23,\nbefore the first list"
+)
 IC_NOTE = (
     "daily rank IC of the stored scores against the technical model's own target, within the "
     "day's pool:\nbought at the adjusted open of t+1, sold at the first sellable open from t+6 "
@@ -59,6 +66,11 @@ class Command(BaseCommand):
                 ic = signal_ic(calendar, found.days)
         except (ValueError, CalendarError) as error:
             raise CommandError(str(error)) from error
+        if found.unlisted is not None:
+            self.stdout.write(
+                f"{MAIN_BOOK} has no list for {found.unlisted}, so nothing is compared after that "
+                "close; run again once its book has caught up"
+            )
         for count in spans(len(found.days) - 1):
             self._span(found, count)
         self._ic(ic)
@@ -87,6 +99,13 @@ class Command(BaseCommand):
                 f"under {SAMPLE_DAYS} trade days: no annual return, yearly turnover or t yet, "
                 "and nothing to conclude"
             )
+        quiet = [str(day) for day in found.quiet if day in days[:count]]
+        if quiet:
+            self.stdout.write(
+                f"on the signals of {', '.join(quiet)} {RULE.name} trades nothing: {MAIN_BOOK} "
+                "recorded no prediction, and later ones stay unused"
+            )
+        self.stdout.write(TABLE_NOTE)
         indexed = index_line(found, count) is not None
         missing = [day for day in days[: count + 1] if math.isnan(found.index[day])]
         if missing:

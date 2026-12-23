@@ -12,7 +12,7 @@ from django.db.models import Min
 
 from apps.market.calendar import TradingDays
 from apps.research import holding
-from apps.research.columns import BookPhase
+from apps.research.columns import BookPhase, BookStatus
 from apps.research.holding import BUY, SELL, SETTLE, Book, Fills, Market, Matrix, simulate
 from apps.research.holding_inputs import (
     index_levels,
@@ -24,7 +24,8 @@ from apps.research.holding_inputs import (
 from apps.research.holding_report import NW_LAG
 from apps.research.metrics.stats import newey_west_t
 from apps.research.metrics.turnover import yearly_turnover
-from apps.research.shadow import RULE
+from apps.research.models import HoldingBookDay
+from apps.research.shadow import PREFIX, RULE
 from apps.research.technical.costs import DISCOUNTED, FULL, Costs
 from apps.research.technical.daybook import BOOKS
 from apps.research.technical.features import Values
@@ -34,6 +35,7 @@ from apps.research.technical.summary import YEAR_DAYS, figures
 
 SAMPLE_DAYS = 60
 TECHNICAL, INDEX = "technical", "TAIEX_TR"
+MAIN_BOOK = f"{PREFIX}C0"
 ORDER = (DISCOUNTED, FULL)
 STOPS = (Reason.STOP.value, Reason.GAP.value)
 EXIT_COLUMNS = ["day", "net", "stopped"]
@@ -57,12 +59,15 @@ class Line:
 class Comparison:
     """Every line runs over the same days; lines holds each ledger's technical and H70/N30 books.
 
-    index holds TAIEX_TR's closes by day, NaN on a day without one.
+    index holds TAIEX_TR's closes by day, NaN on a day without one. quiet are the signal days
+    H70/N30 traded nothing on, unlisted the signal day its own book has not reached.
     """
 
     days: list[date]
     lines: dict[str, dict[str, Line]]
     index: pd.Series
+    quiet: tuple[date, ...] = ()
+    unlisted: date | None = None
 
 
 def recorded(book: TechnicalBook, days: list[date]) -> Line:
@@ -135,6 +140,21 @@ def index_line(found: Comparison, count: int) -> Line | None:
     return Line(levels.ffill() / levels.iloc[0])
 
 
+def main_book_days(days: list[date]) -> tuple[list[date], tuple[date, ...], date | None]:
+    """The days H70/N30's own book has listed through, its days without a prediction, and the gap.
+
+    Predictions stored after such a day stay unused (holding-shadow-prereg.md section 4).
+    """
+    rows = HoldingBookDay.objects.filter(
+        book=MAIN_BOOK, phase=BookPhase.LIST, signal_date__in=days[:-1]
+    )
+    status = dict(rows.values_list("signal_date", "status"))
+    unlisted = next((day for day in days[:-1] if day not in status), None)
+    kept = days if unlisted is None else days[: days.index(unlisted) + 1]
+    quiet = tuple(day for day in kept[:-1] if status[day] == BookStatus.NO_PREDICTION)
+    return kept, quiet, unlisted
+
+
 def compare(calendar: TradingDays) -> Comparison:
     """Both books of both ledgers from the first technical signal day through the last fill."""
     rows = TechnicalBookDay.objects.all()
@@ -142,13 +162,17 @@ def compare(calendar: TradingDays) -> Comparison:
     last = rows.filter(phase=BookPhase.FILL).order_by("-trade_date").first()
     if start is None or last is None:
         raise NoRecordError("the technical books have no filled trade day yet")
-    days = list(calendar.between(start, last.trade_date))
+    days, quiet, unlisted = main_book_days(list(calendar.between(start, last.trade_date)))
+    if len(days) < 2:
+        raise ValueError(f"{MAIN_BOOK} has no list for {unlisted}, the first technical signal day")
     if not labels_settled(days[-2]):
         raise ValueError(
             f"untradable_t1 of {days[-2]} is not settled until the labels are rebuilt on "
             f"{days[-1]}'s prices; run again after the evening labels"
         )
-    market = load_market(stored_scores(start, days[-1]), days[-1], calendar, start=start)
+    scores = stored_scores(start, days[-1])
+    known = scores[~scores["date"].isin(quiet)]
+    market = load_market(known, days[-1], calendar, start=start)
     raw = raw_opens(market)
     books = {costs.name: book for book, costs in BOOKS.items()}
     lines = {
@@ -158,7 +182,8 @@ def compare(calendar: TradingDays) -> Comparison:
         }
         for costs in ORDER
     }
-    return Comparison(days, lines, index_levels(days[0], days[-1]).reindex(days))
+    index = index_levels(days[0], days[-1]).reindex(days)
+    return Comparison(days, lines, index, quiet, unlisted)
 
 
 def spans(count: int) -> list[int]:
