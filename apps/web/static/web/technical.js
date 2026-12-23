@@ -9,7 +9,9 @@
   let performanceToken = 0;
 
   const TAGS = { long_black: '急跌長黑', uptrend_pullback: '多頭回檔', volume_surge: '爆量上漲' };
+  const WAITED_FOR = { 'twse.daily_price': '上市日行情', 'twse.dividend_event': '上市除權息', 'tpex.daily_price': '上櫃日行情', 'tpex.dividend_event': '上櫃除權息', 'missing_values.daily_price': '日行情缺太多' };
   const FAILURES = {
+    prices_incomplete: '那天的行情還沒到齊',
     timeout: '跑太久，超過時間上限',
     lock_busy: '其他研究工作正在跑，這次讓開',
     model_missing: '模型檔不見了',
@@ -40,14 +42,19 @@
   const placeholder = text => '<p class="placeholder">' + text + '</p>';
 
   function failureText(d) {
-    const said = FAILURES[d.reason] || FAILURES.error;
+    const said = saidOf(d.reason, d.missing);
     const step = d.reason === 'morning' && d.failed_step ? '，停在「' + (STEPS[d.failed_step] || d.failed_step) + '」' : '';
-    return md(d.expected_date) + ' 的清單沒有寫成：' + said + step + '。' + stuckText(d.failed_on, d.expected_date, d.reason) + '下一個早上會再試。';
+    return md(d.expected_date) + ' 的清單沒有寫成：' + said + step + '。' + stuckText(d.failed_on, d.expected_date) + '下一個早上會再試。';
   }
 
-  function stuckText(failed, day, reason) {
+  function saidOf(reason, missing) {
+    const names = (Array.isArray(missing) ? missing : []).map(name => WAITED_FOR[name]).filter(Boolean);
+    return (FAILURES[reason] || FAILURES.error) + (names.length ? '（' + names.join('、') + '）' : '');
+  }
+
+  function stuckText(failed, day) {
     if (!failed || failed === day) return '';
-    return '補跑停在 ' + md(failed) + '，那天寫成後才會接著寫後面的日子' + (FAILURES[reason] && reason !== 'error' ? '' : '；可能是那天兩個市場的行情還沒到齊') + '。';
+    return '補跑停在 ' + md(failed) + '，那天寫成後才會接著寫後面的日子。';
   }
 
   const took = d => typeof d.seconds === 'number' ? '，' + d.seconds.toFixed(1) + ' 秒' : '';
@@ -64,8 +71,8 @@
     const started = d.reason === 'started';
     if (started && Date.parse(d.ends_by) >= Date.now()) return ['idle', ['執行中']];
     if (fit && FIT_ENDED[d.reason]) return ['warn', [FIT_ENDED[d.reason] + '，沿用舊模型。']];
-    const said = started ? FAILURES.interrupted : FAILURES[d.reason] || FAILURES.error;
-    return ['warn', ['沒有完成：' + said + '。' + (fit ? '沿用舊模型，當月前 5 個交易日內會再試。' : stuckText(d.failed, day, d.reason) + '下一個早上會再試。')]];
+    const said = started ? FAILURES.interrupted : saidOf(d.reason, d.missing);
+    return ['warn', ['沒有完成：' + said + '。' + (fit ? '沿用舊模型，當月前 5 個交易日內會再試。' : stuckText(d.failed, day) + '下一個早上會再試。')]];
   }
 
   function stateText(d, asked) {

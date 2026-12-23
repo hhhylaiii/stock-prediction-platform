@@ -32,8 +32,16 @@ FAILURES = frozenset(
         "concurrent",
         "late",
         "not_queued",
+        "prices_incomplete",
         UNKNOWN,
     }
+)
+WAITED_FOR = (
+    "twse.daily_price",
+    "twse.dividend_event",
+    "tpex.daily_price",
+    "tpex.dividend_event",
+    "missing_values.daily_price",
 )
 
 
@@ -47,6 +55,7 @@ class Standing:
     reason: str | None = None
     failed_on: date | None = None
     failed_step: str | None = None
+    missing: tuple[str, ...] = ()
     shown: TechnicalBookDay | None = None
 
     def fields(self) -> dict[str, Any]:
@@ -55,6 +64,7 @@ class Standing:
             "reason": self.reason,
             "failed_on": self.failed_on,
             "failed_step": self.failed_step,
+            "missing": list(self.missing),
             "expected_date": self.expected,
             "starts_on": self.starts_on,
         }
@@ -76,6 +86,12 @@ def _day(value: Any) -> date | None:
         return None
 
 
+def _waited_for(value: Any) -> tuple[str, ...]:
+    """The known prices a stuck day still lacks; any other text stays in the log."""
+    named = value if isinstance(value, list) else []
+    return tuple(name for name in WAITED_FOR if name in named)
+
+
 def _over(value: Any) -> bool:
     """Whether a run's ends_by has passed; one that cannot be read counts as passed."""
     try:
@@ -95,7 +111,13 @@ def _of_run(at: Standing, severity: str, detail: dict[str, Any]) -> Standing:
     if reason == STARTED:
         return replace(at, state="failed", reason=INTERRUPTED)
     known = reason if reason in FAILURES else UNKNOWN
-    return replace(at, state="failed", reason=known, failed_on=_day(detail.get("failed")))
+    return replace(
+        at,
+        state="failed",
+        reason=known,
+        failed_on=_day(detail.get("failed")),
+        missing=_waited_for(detail.get("missing")),
+    )
 
 
 def _due_by(expected: date, calendar: TradingDays) -> datetime | None:

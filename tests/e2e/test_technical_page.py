@@ -305,8 +305,20 @@ def test_a_failed_morning_keeps_the_last_list_and_never_prints_the_raw_error(
             "warning",
             {"reason": "error", "failed": "2026-01-05", "error": "at /srv/x.py"},
             "warn",
-            "沒有完成：發生未預期的錯誤。補跑停在 1/5，那天寫成後才會接著寫後面的日子；"
-            "可能是那天兩個市場的行情還沒到齊。下一個早上會再試。",
+            "沒有完成：發生未預期的錯誤。補跑停在 1/5，那天寫成後才會接著寫後面的日子。"
+            "下一個早上會再試。",
+        ),
+        (
+            LIST_CHECK,
+            "warning",
+            {
+                "reason": "prices_incomplete",
+                "failed": "2026-01-05",
+                "missing": ["tpex.daily_price", "tpex.dividend_event", "else"],
+            },
+            "warn",
+            "沒有完成：那天的行情還沒到齊（上櫃日行情、上櫃除權息）。"
+            "補跑停在 1/5，那天寫成後才會接著寫後面的日子。下一個早上會再試。",
         ),
         (
             LIST_CHECK,
@@ -430,6 +442,17 @@ LISTED = {
         (
             {"state": "failed", "reason": "late", "failed_on": "2026-10-30"},
             "10/30 的清單沒有寫成：輪到時已經太晚，沒有開始。"
+            "下一個早上會再試。還沒有任何一份清單。",
+        ),
+        (
+            {
+                "state": "failed",
+                "reason": "prices_incomplete",
+                "failed_on": "2026-10-28",
+                "missing": ["missing_values.daily_price"],
+            },
+            "10/30 的清單沒有寫成：那天的行情還沒到齊（日行情缺太多）。"
+            "補跑停在 10/28，那天寫成後才會接著寫後面的日子。"
             "下一個早上會再試。還沒有任何一份清單。",
         ),
         (
