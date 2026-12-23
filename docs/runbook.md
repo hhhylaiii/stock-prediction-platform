@@ -138,13 +138,14 @@ docker compose logs -f worker
 
 這是研究紀錄，不是投資建議；規則見 `docs/reports/phase4/holding-shadow-prereg.md`。頁面與 API 只讀主紀錄 `H70N30-C0` 那一本的名單與帳本（`/api/holding`，今日頁 5 日的名單區塊，見 `docs/api.md`）；候選帳本的名單、成交、分數（預先登錄 §7 第 3 條）與淨值，以及配對帳本的名單、成交與淨值，都不經頁面與 API。
 
-- 06:00 的 chain 最後跑 `shadow`，排在換模之後、還原因子重建之前。每本帳依序先結算前一個訊號日的成交（`holding_book_day`、`holding_book_action` 的 `fill`），再寫 D 的名單（`list`）。固定的帳本列在 `apps/research/shadow.py` 的 `BOOKS`，目前只有 `H70N30-C0`，從 2026-11-16 起；候選凍結之後，另外自動多兩本：`H70N30-C1`（或 `-C2`）讀那個候選的分數，`H70N30-C0-YYYYMMDD` 讀 C0 的分數、和候選同一天從零開始，給 H0 §8.3 成對比較用（兩個候選同一天開始時共用一本）。兩本的起點都是候選第一個 artifact 的 `first_signal`。成交要等成交日的價格到齊、訊號日的 5 日 `untradable_t1` 也都結算；等不到就停在那天，下一天的名單也不寫，由下一個早上接著補。
+- 06:00 的 chain 最後跑 `shadow`，排在換模之後、還原因子重建之前。每本帳依序先結算前一個訊號日的成交（`holding_book_day`、`holding_book_action` 的 `fill`），再寫 D 的名單（`list`）。固定的帳本列在 `apps/research/shadow.py` 的 `BOOKS`，目前只有 `H70N30-C0`，從 2026-11-16 起；候選凍結之後，另外自動多兩本：`H70N30-C1`（或 `-C2`）讀那個候選的分數，`H70N30-C0-YYYYMMDD` 讀 C0 的分數、和候選同一天從零開始，給 H0 §8.3 成對比較用（兩個候選同一天開始時共用一本）。兩本的起點都是候選第一個 artifact 的 `first_signal`。成交要等成交日的價格到齊、訊號日的 5 日 `untradable_t1` 也都結算；等不到就停在那天，下一天的名單也不寫，由下一個早上接著補。補跑漏掉的日子時，會另外檢查那個成交日的行情（見下面的 `prices_incomplete`）；準時跑的早上，行情由當天的閘門檢查過，不再查一次。
 - 兩張表只新增：同一天重跑不會多寫，也不會改已記的列。名單在成交日 09:00 之後才寫的、成交在成交日的下一個交易日 09:00 之後才寫的，都標 `backfilled`；所以一次補好幾天時，09:00 前跑完的早上寫的最新一份名單和最新一筆成交不標。fill 的 `status` 是 `traded` 代表照名單結算（當天有分數），不代表一定有買賣；有沒有成交看 `paid`、`traded` 兩欄。
 - 每天寫一列 `research_shadow`（`date` 是 D）。成功是 info，`detail.books` 列出各帳本這次寫了哪些名單、哪些成交、停在哪天；有候選時多一個 `detail.scores`，列出每個候選這次打了哪些訊號日、用了哪個 artifact（`<serving_run> g<代數>`）。遇到下列情況時記在 `detail.notes`，那天改記 warning 並告警：
   - `predictions_rewritten`：名單寫好之後、成交之前，那天的預測被改過；成交照原名單算。成交之後才改的（例如手動 `predict --date` 或從較早日期 `promote`）不會記，用 `holding_sim --source prediction` 對帳時以名單列為準。
   - `in_universe_without_score`：universe 裡有股票沒有分數（正常不會發生）；名單照寫。
   - `trade_date_moved`：名單寫好之後，原本的成交日被日曆改成休市；成交記在日曆上實際的下一個交易日。
   - `no_taiex_tr`：成交日或前一天的 `TAIEX_TR` 收盤還沒進來，那天的 `index_return` 記成 NULL。整理報表時，大盤報酬直接從 `index_daily` 重算，帳本列不回頭補。
+  - `prices_incomplete`：補跑的成交日（`trade_date`）行情沒到齊，`missing` 列出缺什麼：`twse`、`tpex` 的 `daily_price`、`dividend_event`，或 `missing_values.daily_price`（價格缺太多）。這本帳停在 `signal_date`，那天的成交和之後的日子都不寫；之前補好的照常提交。資料補齊後，下一個早上自己接著寫，結果和準時寫的相同，只差 `backfilled` 與寫入時間。條件與補資料的指令和技術選股的 `prices_incomplete` 相同（見「技術面短線清單」）。預測、換模與重訓不受影響。
   - `book_failed`：那本帳這次出錯或沒輪到（`skipped: ...`），這次一列都不寫，也不列在 `detail.books`；`signal_date` 是卡住的訊號日，`role` 是 `main`（`BOOKS` 裡的主紀錄，目前是 `H70N30-C0`）、`paired`（和候選同一天開始的 C0 帳本）或 `candidate`。一筆只記一件事。
   - `scores_failed`：那個候選這次打分出錯，或 60 秒預算在打完之前用完（`stopped: ...`）；`signal_date` 是停下的那天。打分一天一個 transaction，已打完的日子留著，出錯的那天回滾；只要有一天沒打完，它的帳本這次就跳過（另記一筆 `book_failed`），不會拿缺分數的日子往前寫。下一個早上接著打，名單補寫時標 `backfilled`；積了很多天時，每個早上都會往前推進幾天，直到補齊。
   - `artifact_invalid`：候選最新一代的模型檔不見或 sha256 對不上。那些訊號日不打分、一列分數都不寫，候選帳本那幾天記「當天無預測」（不賣不買），C0 的帳本照常。帳本已經記過的訊號日以後永遠不打分，所以分數和名單不會對不上。處理：照「影子候選模型的凍結」用 `--replace` 寫下一代；換代之後，舊檔那幾天不再打分、也不再告警。原檔找回來（例如 compose 從別的目錄起、`artifacts/models` 暫時掛錯）也可以，sha256 對得上就從帳本還沒記的那天接著打，記過的那幾天維持「當天無預測」。
