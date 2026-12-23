@@ -9,6 +9,7 @@
   const LABEL_PAD = 3;
   const LABEL_EDGE = 2;
   const LABEL_STEP = 18;
+  const MARK = '訊號日';
   const MARK_RISE = 24;
   const LOOKS = {
     entry: { name: '進場', token: 'model' },
@@ -80,6 +81,15 @@
     return sorted.map((l, n) => Object.assign({}, l, { y: up[n] }));
   }
 
+  function markY(mark, labels, area) {
+    const wide = text => area.measure(text, LABEL_SIZE) + 2 * LABEL_PAD;
+    const side = area.x(mark.i) + wide(MARK) / 2;
+    const beside = labels.filter(l => side > area.width - LABEL_EDGE - wide(l.text)).sort((a, b) => b.y - a.y);
+    const start = Math.max(LABEL_STEP / 2, area.y(mark.high) - MARK_RISE);
+    const y = beside.reduce((at, l) => (Math.abs(l.y - at) < LABEL_STEP ? l.y - LABEL_STEP : at), start);
+    return y < LABEL_STEP / 2 ? null : y;
+  }
+
   function figures(drawn, area) {
     const right = area.width;
     const left = (steps, n) => area.x(steps[n].i) - (n ? area.half : 0);
@@ -104,7 +114,8 @@
       type: 'text', ignoreEvent: true, attrs: { x: x, y: y, text: value, align: align, baseline: 'middle' },
       styles: { color: color(token), size: LABEL_SIZE, backgroundColor: alpha('bg', 0.85), borderColor: CLEAR, borderRadius: 2, paddingLeft: LABEL_PAD, paddingRight: LABEL_PAD, paddingTop: 1, paddingBottom: 1 }
     });
-    const mark = drawn.mark ? [text(area.x(drawn.mark.i), Math.max(LABEL_STEP / 2, area.y(drawn.mark.high) - MARK_RISE), '訊號日', 'model', 'center')] : [];
+    const risen = drawn.mark ? markY(drawn.mark, labels, area) : null;
+    const mark = risen === null ? [] : [text(area.x(drawn.mark.i), risen, MARK, 'model', 'center')];
     return zones.concat(paths, labels.map(l => text(right - LABEL_EDGE, l.y, l.text, l.token, 'right')), mark);
   }
 
@@ -117,7 +128,7 @@
       totalStep: 2,
       needDefaultPointFigure: false,
       createPointFigures: ({ chart, overlay, bounding, xAxis, yAxis }) => (!xAxis || !yAxis ? [] : figures(overlay.extendData, {
-        width: bounding.width, height: bounding.height, half: chart.getBarSpace().bar / 2,
+        width: bounding.width, height: bounding.height, half: chart.getBarSpace().bar / 2, measure: lib.utils.calcTextWidth,
         x: i => xAxis.convertToPixel(i), y: v => yAxis.convertToPixel(v)
       }))
     });

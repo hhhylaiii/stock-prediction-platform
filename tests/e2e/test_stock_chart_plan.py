@@ -32,6 +32,7 @@ DRAWN = """() => {
   const at = p => chart.convertToPixel([p], {paneId: 'candle_pane'})[0];
   return TwpPlan.figures(overlay.extendData, {
     width: size.width, height: size.height, half: chart.getBarSpace().bar / 2,
+    measure: klinecharts.utils.calcTextWidth,
     x: i => at({dataIndex: i, value: 1}).x, y: v => at({dataIndex: 0, value: v}).y});
 }"""
 PAINTED = """async color => {
@@ -483,6 +484,78 @@ def test_a_year_on_a_phone_stays_on_day_bars_with_its_plan(
     assert abs(days.index(shown) - index) <= 2
 
 
+def boxes(page: Page) -> dict[str, tuple[float, float, float, float]]:
+    """Left, right, top and bottom of each text as the chart paints it."""
+    texts = [f for f in page.evaluate(DRAWN) if f["type"] == "text"]
+    found = {}
+    for attrs in (f["attrs"] for f in texts):
+        wide = 6 + page.evaluate("t => klinecharts.utils.calcTextWidth(t, 12)", attrs["text"])
+        left = attrs["x"] - (wide if attrs["align"] == "right" else wide / 2)
+        found[attrs["text"]] = (left, left + wide, attrs["y"] - 7, attrs["y"] + 7)
+    return found
+
+
+@pytest.mark.parametrize("resistance", [103.0, 104.5, 106.0, 108.0])
+def test_the_signal_day_never_covers_a_price_on_a_phone_year(
+    page: Page, live_server: LiveServer, long_history: tuple[date, ...], resistance: float
+) -> None:
+    days = long_history
+    page.set_viewport_size({"width": 390, "height": 844})
+    signal = {**signal_of(days), "base_factor": 1.0, "resistance": resistance}
+    serve(page, answer(days, signal=signal), LONG)
+    open_plan(page, live_server, LONG)
+    page.locator("#tech-range [data-range='1y']").click()
+    expect(chart(page)).to_have_attribute("data-range", "1y")
+    expect(chart(page)).to_have_attribute("data-plan-kind", "listed")
+
+    found = boxes(page)
+    left, right, top, bottom = found.pop("訊號日")
+
+    assert len(found) == 5
+    beside = [box for box in found.values() if box[0] < right and left < box[1]]
+    assert beside
+    assert all(box[3] <= top or bottom <= box[2] for box in beside)
+
+
+@pytest.mark.parametrize(
+    ("heights", "at", "expected"),
+    [
+        ([200, 300, 60, 260, 100], 590, 82),
+        ([200, 300, 58, 260, 95], 590, 77),
+        ([200, 300, 60, 260, 95], 590, 42),
+        ([200, 300, 82, 260, 100], 590, 64),
+        ([200, 300, 60, 260, 100], 475, 82),
+        ([200, 300, 60, 260, 100], 300, 100),
+        ([200, 300, 60, 260, 130], 590, 100),
+        ([200, 300, 9, 260, 27], 590, None),
+    ],
+)
+def test_the_signal_day_moves_up_or_goes_when_a_label_is_in_its_place(
+    page: Page,
+    live_server: LiveServer,
+    paid: tuple[date, ...],
+    heights: list[int],
+    at: int,
+    expected: int | None,
+) -> None:
+    page.goto(f"{live_server.url}/#stock-{CODE}")
+    script = """([heights, at, high]) => {
+      const steps = value => [{i: 0, date: '2026-12-01', factor: 1, value: value}];
+      const keys = ['entry', 'stop', 'target', 'support', 'resistance'];
+      const lines = keys.map((key, n) => (
+        {key: key, value: heights[n], pct: null, steps: steps(heights[n])}));
+      const area = {
+        width: 600, height: 400, half: 4, x: () => at, y: v => v, measure: t => 12 * t.length};
+      const found = TwpPlan.figures({lines: lines, mark: {i: 1, high: high}}, area)
+        .find(f => f.type === 'text' && f.attrs.text === '訊號日');
+      return found ? found.attrs.y : null;
+    }"""
+
+    high = 40 if expected is None else 124
+
+    assert page.evaluate(script, [heights, at, high]) == expected
+
+
 def test_a_picked_range_keeps_its_first_day_when_the_plan_comes_and_goes(
     page: Page, live_server: LiveServer, paid: tuple[date, ...]
 ) -> None:
@@ -561,7 +634,8 @@ def test_labels_near_an_edge_stay_inside_and_apart(
       const keys = ['entry', 'stop', 'target', 'support', 'resistance'];
       const lines = keys.map((key, n) => (
         {key: key, value: prices[n], pct: null, steps: steps(prices[n])}));
-      const area = {width: 600, height: height, half: 4, x: () => 100, y: v => v};
+      const area = {
+        width: 600, height: height, half: 4, x: () => 100, y: v => v, measure: t => 12 * t.length};
       return TwpPlan.figures({lines: lines, mark: null}, area)
         .filter(f => f.type === 'text').map(f => f.attrs.y);
     }"""
