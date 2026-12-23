@@ -114,6 +114,40 @@ def test_the_record_shows_both_books_the_index_and_how_far_it_is(
     )
 
 
+def test_the_backtest_stands_apart_with_both_runs_and_its_warnings(
+    page: Page, live_server: LiveServer, days: list[date]
+) -> None:
+    visit(page, live_server)
+
+    view = page.locator("#view-technical")
+    block = page.locator("#technical-backtest")
+    expect(block.locator(".t-headline")).to_have_text(
+        "折扣加滑價那本年化 +26.4%，最大回撤 −29.2%；同期大盤含息 +16.6%，最大回撤 −28.6%；"
+        "2019、2023、2024 年輸給大盤。（第一次，兩次裡年化較低的那次）"
+    )
+    table = block.locator(".t-backtest")
+    expect(table.locator("tbody tr").nth(0).locator("td")).to_have_text(
+        ["+26.4%", "+34.6%", "+30.1%", "+38.5%", "+16.6%"]
+    )
+    block.locator("summary", has_text="逐年報酬").click()
+    expect(block.locator(".t-years tbody tr").nth(3).locator("td")).to_have_text(
+        ["+16.0%輸", "+22.9%輸", "+23.4%輸", "+30.6%", "+28.9%"]
+    )
+    tag = block.locator(".t-tagstats tbody tr").first
+    expect(tag).to_have_text("急跌長黑3,64674955.7%+1.27%+1.38%+0.79%")
+    for text in (
+        "這段期間就是挑規則用的期間",
+        "約 4,400 種組合",
+        "不能當成上線後的預期報酬",
+        "同一段行情，不是兩份獨立的證據",
+        "不能說平台的分數比較好",
+        "才是標籤自己的貢獻",
+        "不是清單或帳本的成績",
+    ):
+        expect(view).to_contain_text(text)
+    expect(page.locator("#technical-live")).not_to_contain_text("26.4%")
+
+
 def test_each_holding_says_what_the_next_open_does(
     page: Page, live_server: LiveServer, days: list[date]
 ) -> None:

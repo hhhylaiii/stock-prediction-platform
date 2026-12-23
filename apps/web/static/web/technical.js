@@ -4,8 +4,9 @@
   const { esc } = global.TwpChartTheme;
   const { LEVELS, swatch, candles, drawLines, has, md } = global.TwpTechnicalCharts;
   const el = id => document.getElementById(id);
-  const byId = { state: el('technical-state'), live: el('technical-live'), holdings: el('technical-holdings'), candidates: el('technical-candidates') };
+  const byId = { state: el('technical-state'), live: el('technical-live'), backtest: el('technical-backtest'), holdings: el('technical-holdings'), candidates: el('technical-candidates') };
   let token = 0;
+  let performanceToken = 0;
 
   const TAGS = { long_black: '急跌長黑', uptrend_pullback: '多頭回檔', volume_surge: '爆量上漲' };
   const FAILURES = {
@@ -99,7 +100,7 @@
     return '<article class="t-card" data-stock="' + esc(row.stock_id) + '"><header>' + nameHtml(row) + (row.in_full ? '' : '<span class="t-tag only">全額那本沒有</span>') + tagsHtml(row.tags) + '<span class="t-score">' + colored(row.return_pct) + '</span></header>' +
       '<p class="t-next' + (row.next_action === 'sell' ? ' sell' : '') + '">' + esc(nextText(row, d.trade_date)) + '</p>' +
       candles(row, row.stock_id) + levelsHtml(row, {}, false) +
-      '<p class="t-scores faint">' + md(row.entry_date) + ' 進場，已過 ' + int(row.days_held) + ' 個交易日' + last + '。' + md(d.signal_date) + ' 收盤 ' + price(row.last_price) + '，綜合分數 ' + (has(row.rank_pct) ? score(row.rank_pct) : '不在候選池') + '。</p></article>';
+      '<p class="t-scores faint">' + md(row.entry_date) + ' 進場，已過 ' + int(row.days_held) + ' 個交易日' + last + '。' + md(d.signal_date) + ' 收盤 ' + price(row.last_price) + '，' + (has(row.rank_pct) ? '綜合分數 ' + score(row.rank_pct) : '沒有綜合分數') + '。</p></article>';
   }
 
   function renderHoldings(d) {
@@ -143,6 +144,41 @@
     if (moved) drawLines(el('technical-lines'), days, series);
   }
 
+  const RUN_NAMES = { first: '第一次', second: '第二次' };
+
+  function headlineText(b) {
+    const run = b.runs.find(entry => entry.run === b.headline), book = run.books.discounted;
+    const lost = book.behind.length ? '；' + book.behind.join('、') + ' 年輸給大盤' : '';
+    return '折扣加滑價那本年化 ' + pct(book.annual) + '，最大回撤 ' + pct(book.max_drawdown) + '；同期大盤含息 ' + pct(b.index.annual) + '，最大回撤 ' + pct(b.index.max_drawdown) + lost + '。（' + RUN_NAMES[run.run] + '，兩次裡年化較低的那次）';
+  }
+
+  function backtestTable(b) {
+    const columns = b.runs.flatMap(run => BOOKS.map(([key, name]) => [RUN_NAMES[run.run] + '<br>' + name, run.books[key]])).concat([['<br>大盤含息', b.index]]);
+    const rows = [['年化', book => pct(book.annual)], ['最大回撤', book => pct(book.max_drawdown)], ['勝率', book => plain(book.win_rate)], ['賣出筆數', book => has(book.sales) ? int(book.sales) : '—'], ['停損次數', book => has(book.stops) ? int(book.stops) : '—']];
+    const years = Object.keys(b.index.years).map(year => [year, book => pct(book.years[year]) + ((book.behind || []).includes(year) ? '<span class="t-behind">輸</span>' : '')]);
+    const table = (cls, lines) => '<div class="scroll"><table class="t-table ' + cls + '"><thead><tr><th></th>' + columns.map(([name]) => '<th>' + name + '</th>').join('') + '</tr></thead><tbody>' +
+      lines.map(([label, cell]) => '<tr><th>' + label + '</th>' + columns.map(([, book]) => '<td>' + cell(book) + '</td>').join('') + '</tr>').join('') + '</tbody></table></div>';
+    return table('t-backtest', rows) + '<details class="history"><summary>逐年報酬</summary>' + table('t-years', years) + note('「輸」是那年報酬低於大盤含息。') + '</details>';
+  }
+
+  function tagTable(b) {
+    return '<div class="scroll"><table class="t-table t-tagstats"><thead><tr><th>標籤</th><th>筆數</th><th>天數</th><th>勝率</th><th>平均每筆損益</th><th>比候選池多</th><th>比同樣排名的股票多</th></tr></thead><tbody>' +
+      b.tags.map(tag => '<tr><th>' + esc(TAGS[tag.tag] || tag.tag) + '</th><td>' + int(tag.trades) + '</td><td>' + int(tag.days) + '</td><td>' + plain(tag.net.discounted.win_rate) + '</td><td>' + pct(tag.net.discounted.mean, 2) + '</td><td>' + pct(tag.excess_pool, 2) + '</td><td>' + pct(tag.excess_rank, 2) + '</td></tr>').join('') + '</tbody></table></div>';
+  }
+
+  function sourceText(b) {
+    return b.sources.map(source => RUN_NAMES[source.run] + '：' + source.folder + '，commit ' + source.commit.slice(0, 8) + '，prereg ' + source.prereg.slice(0, 8) + '，SHA256SUMS ' + source.sha256.SHA256SUMS.slice(0, 12)).join('；') + '。';
+  }
+
+  function renderBacktest(b) {
+    const scores = b.runs.map(run => RUN_NAMES[run.run] + '用' + run.scores + '的技術分數').join('，');
+    byId.backtest.innerHTML = '<p class="t-headline">' + esc(headlineText(b)) + '</p>' + backtestTable(b) +
+      note(esc('訊號日 ' + b.period.first_signal + ' 到 ' + b.period.last_signal + '，估值到 ' + b.period.priced_to + '。' + scores + '，其餘完全相同；兩次用的是同一段行情，不是兩份獨立的證據。第二次較高的原因沒有拆開，不能說平台的分數比較好。')) +
+      '<h3 class="t-sub t-later">標籤的成績</h3>' + tagTable(b) +
+      note(esc('候選池裡有標籤的股票，隔天開盤買、固定抱 5 日的成績，不是清單或帳本的成績。訊號日 ' + b.tag_period.first_signal + ' 到 ' + b.tag_period.last_signal + '。勝率與平均每筆損益用折扣加滑價，已扣成本、逐筆平均；兩欄「多」未扣成本、逐日平均。「比同樣排名的股票多」才是標籤自己的貢獻：和同一天、平台排名也達到同樣門檻的股票比。兩次回測的標籤成績相同，因為標籤不用技術分數。')) +
+      '<details class="history"><summary>回測的來源</summary>' + note(esc(sourceText(b))) + '</details>';
+  }
+
   async function loadSignals(mine, asked) {
     try {
       const { data } = await global.TwpApi.get('technical/signals', { date: asked });
@@ -161,9 +197,11 @@
   async function loadPerformance(mine) {
     try {
       const { data } = await global.TwpApi.get('technical/performance');
-      if (mine === token) renderLive(data.live);
+      if (mine !== performanceToken) return;
+      renderLive(data.live);
+      renderBacktest(data.backtest);
     } catch (err) {
-      if (mine === token) byId.live.innerHTML = errorBox(err);
+      if (mine === performanceToken) { byId.live.innerHTML = errorBox(err); byId.backtest.innerHTML = ''; }
     }
   }
 
@@ -203,7 +241,7 @@
 
   function load() {
     const mine = ++token;
-    return Promise.all([loadSignals(mine, el('technical-date').value), loadPerformance(mine)]);
+    return Promise.all([loadSignals(mine, el('technical-date').value), loadPerformance(++performanceToken)]);
   }
 
   el('technical-date').addEventListener('change', event => loadSignals(++token, event.target.value));

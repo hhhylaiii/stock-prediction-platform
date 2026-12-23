@@ -270,6 +270,10 @@ footer .wrap{padding:24px 40px 40px;color:var(--ink-3);font-size:12px;border-top
 .t-table th,.t-table td{padding:8px;border-bottom:1px solid var(--line-soft);text-align:right;white-space:nowrap}
 .t-table th{color:var(--ink-2);font-weight:400}
 .t-table tr>:first-child{text-align:left}
-@media (max-width:640px){.top .nav{flex-wrap:wrap}.t-table th:first-child{white-space:normal}}
+@media (max-width:640px){.top .nav{flex-wrap:wrap}#technical-live .t-table th:first-child{white-space:normal}}
 #view-technical .note,#stock-technical .note{margin-left:0;margin-right:0;max-width:90ch}
 .t-stock-now{margin:12px 0 0}
+.t-later{margin-top:28px}
+.t-warning,.t-headline{margin:10px 0 0;max-width:80ch}
+.t-warning{padding:10px 12px;border-left:3px solid var(--warn);background:var(--surface);border-radius:4px;font-size:13px}
+.t-behind{margin-left:6px;color:var(--ink-3);font-size:12px}

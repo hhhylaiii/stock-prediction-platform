@@ -1,3 +1,4 @@
+import json
 from datetime import date
 from typing import Any
 
@@ -5,6 +6,7 @@ import pytest
 from django.test import Client
 from pytest_django import DjangoAssertNumQueries
 
+from apps.api.technical_performance import BACKTEST
 from tests.api.conftest import NOV_2, OCT_28, OCT_29, OCT_30, envelope_of
 from tests.holding_books import add_closes
 from tests.technical_rows import add_fills, add_lists, add_model, add_trade, left
@@ -122,6 +124,15 @@ def test_the_win_rate_counts_what_each_book_has_left(client: Client, two_fills: 
     assert counted("discounted") == (3, 1, 0.333333, 2)
     assert counted("full") == (2, 2, 0.0, 1)
     assert (books["discounted"]["avg_net"], books["full"]["avg_net"]) == (-0.04, -0.04)
+
+
+def test_the_backtest_is_the_kept_file_apart_from_the_live_record(
+    client: Client, two_fills: None
+) -> None:
+    data = envelope_of(client.get("/api/technical/performance"))["data"]
+
+    assert set(data) == {"live", "backtest"}
+    assert data["backtest"] == json.loads(BACKTEST.read_text(encoding="utf-8"))
 
 
 def test_the_queries_do_not_grow_with_the_days(

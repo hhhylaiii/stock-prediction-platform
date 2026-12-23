@@ -1,8 +1,14 @@
-"""How the technical list's two shadow books have done since they went live."""
+"""How the technical list's two shadow books did: live, and in the backtest kept with the code.
 
+scripts/technical_backtest.py writes the backtest file from the two result folders.
+"""
+
+import functools
+import json
 from collections.abc import Sequence
 from datetime import date
 from itertools import accumulate
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -22,11 +28,18 @@ from apps.research.technical.models import TechnicalBook
 from apps.research.technical.position import Reason
 from apps.research.technical.summary import YEAR_DAYS
 
+BACKTEST = Path(__file__).with_name("technical_backtest.json")
 TARGET_DAYS = 60
 START_VALUE = 1.0
 COSTS = {TechnicalBook.DISCOUNTED: DISCOUNTED.name, TechnicalBook.FULL: FULL.name}
 STOPS = (Reason.STOP.value, Reason.GAP.value)
 Row = dict[str, Any]
+
+
+@functools.cache
+def backtest_part() -> Row:
+    data: Row = json.loads(BACKTEST.read_text(encoding="utf-8"))
+    return data
 
 
 def rounded(value: float | None) -> float | None:
@@ -121,4 +134,4 @@ def live_part() -> Row:
 
 class TechnicalPerformanceView(ReadOnlyView):
     def get(self, request: Request) -> Response:
-        return envelope({"live": live_part()})
+        return envelope({"live": live_part(), "backtest": backtest_part()})
