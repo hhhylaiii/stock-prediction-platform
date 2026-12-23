@@ -247,7 +247,7 @@ def test_only_a_lost_or_changed_file_is_replaced_and_the_first_generation_stays(
 
 def test_drop_run_keeps_the_frozen_candidates(served: Path) -> None:
     row = freeze("C1", served)
-    with pytest.raises(RunError, match="holds the frozen shadow candidates"):
+    with pytest.raises(RunError, match="holds frozen models"):
         drop_run("shadow")
     assert (Path(settings.MODEL_DIR) / row.path).exists()
 
