@@ -28,6 +28,15 @@ from apps.research.technical.model import (
 from apps.research.technical.targets import SETTLE_DAYS
 
 SUFFIX = ".txt"
+UNFINISHED = ".tmp"
+
+
+class MissingModelError(ModelError):
+    """The frozen model's file is gone."""
+
+
+class ChangedModelError(ModelError):
+    """The frozen model's file no longer matches the hash its row keeps."""
 
 
 class SwapRefusedError(ModelError):
@@ -47,16 +56,18 @@ def load(row: TechnicalModel) -> lgb.Booster:
     """The frozen model, refused when its file is missing or no longer matches its hash."""
     path = Path(settings.MODEL_DIR) / row.path
     if not path.exists():
-        raise ModelError(f"{row} has no file at {row.path}")
+        raise MissingModelError(f"{row} has no file at {row.path}")
     data = path.read_bytes()
     if hashlib.sha256(data).hexdigest() != row.sha256:
-        raise ModelError(f"{row}'s file no longer matches its frozen sha256")
+        raise ChangedModelError(f"{row}'s file no longer matches its frozen sha256")
     return lgb.Booster(model_str=data.decode())
 
 
 def _beside(path: Path, data: bytes) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
-    handle, temporary = tempfile.mkstemp(dir=path.parent, prefix=f".{path.stem}-", suffix=".tmp")
+    handle, temporary = tempfile.mkstemp(
+        dir=path.parent, prefix=f".{path.stem}-", suffix=UNFINISHED
+    )
     try:
         with os.fdopen(handle, "wb") as written:
             written.write(data)
@@ -66,6 +77,12 @@ def _beside(path: Path, data: bytes) -> Path:
         Path(temporary).unlink(missing_ok=True)
         raise
     return Path(temporary)
+
+
+def clear_temporary() -> None:
+    """Drop what a fit killed while writing left behind; the caller holds the research lock."""
+    for left in (Path(settings.MODEL_DIR) / TECHNICAL_MODELS).glob(f".*{UNFINISHED}"):
+        left.unlink(missing_ok=True)
 
 
 def freeze(

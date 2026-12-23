@@ -57,7 +57,9 @@
     research_retrain: '每月重訓',
     research_retrain_deferred: '每月重訓延後',
     research_promote: '自動換模',
-    research_rebuild: '研究資料重建'
+    research_rebuild: '研究資料重建',
+    research_technical: '技術選股清單',
+    research_technical_fit: '技術分數模型重訓'
   };
   const ALERT_REASONS = { below_threshold: '低於門檻', outside_range: '超出範圍', above_baseline: '輸給 baseline', missing_reference: '缺參考值' };
   const ALERT_METRICS = { ic: 'IC', coverage: '覆蓋率', brier: 'Brier' };
@@ -694,7 +696,8 @@
       '<div class="section" id="tech-pane" role="tabpanel" hidden></div>' +
       '<div class="two"><section id="features"><h2>這次預測怎麼來的</h2><div class="body">' + loading + '</div></section>' +
       '<section id="forecasts"><h2>三類預測</h2><div class="body">' + loading + '</div></section></div>' +
-      '<div class="section" id="history"><div class="sechead"><h2>過去對本股的 ' + HISTORY_HORIZON + ' 日預測，與實際結果</h2><span class="muted small"></span></div><div class="body">' + loading + '</div></div>';
+      '<div class="section" id="history"><div class="sechead"><h2>過去對本股的 ' + HISTORY_HORIZON + ' 日預測，與實際結果</h2><span class="muted small"></span></div><div class="body">' + loading + '</div></div>' +
+      '<div class="section" id="stock-technical" hidden></div>';
   }
 
   function rankHtml(entry, status, anyRanked) {
@@ -886,6 +889,7 @@
       e.currentTarget.textContent = on ? '已追蹤' : '加入追蹤';
       controls();
     });
+    window.TwpTechnical.stock(document.getElementById('stock-technical'), s.stock_id);
     let forecasts = { status: 'pending' };
     let stockH = state.h;
     const readyHorizons = () => forecasts.status === 'fulfilled' ? forecasts.value.data.horizons.filter(entry => entry.prediction).map(entry => entry.horizon) : [];
@@ -1496,6 +1500,8 @@
       case 'research_rebuild': return [check.severity === 'info' ? '' : 'warn', [rebuildText(d), ...(leftDetail(d) ? [handNote] : [])]];
       case 'research_promote': return ['warn', ['失敗 ' + keyCount(d.failed) + '、完成 ' + sizeOf(d.done), ...Object.entries(d.failed || {}).map(([key, error]) => key + '：' + error)]];
       case 'research_shadow': return [check.severity === 'info' ? '' : 'warn', shadowLines(d) || [(SEVERITY[check.severity] || [check.severity])[0]]];
+      case 'research_technical':
+      case 'research_technical_fit': return window.TwpTechnical.runState(check, date);
       default: return [check.severity === 'info' ? '' : 'warn', [(SEVERITY[check.severity] || [check.severity])[0]]];
     }
   }
@@ -1517,7 +1523,7 @@
   const isResearch = check => check.check_name.startsWith('research_');
   const isDaily = check => !isPromotion(check) && !isRelease(check) && !isResearch(check);
   const scopeOf = check => (check.detail || {}).scope || (check.detail || {}).run_key;
-  const RESEARCH_ORDER = ['research_retrain', 'research_retrain_deferred', 'research_promote', 'research_rebuild', 'research_evening', 'research_morning', 'research_shadow', 'research_shadow_train'];
+  const RESEARCH_ORDER = ['research_retrain', 'research_retrain_deferred', 'research_promote', 'research_rebuild', 'research_evening', 'research_morning', 'research_shadow', 'research_shadow_train', 'research_technical', 'research_technical_fit'];
   const researchRank = check => {
     const rank = RESEARCH_ORDER.indexOf(check.check_name);
     return rank < 0 ? RESEARCH_ORDER.length : rank;
@@ -1584,12 +1590,12 @@
     }
   }
 
-  const views = { today: document.getElementById('view-today'), stock: stockEl, models: document.getElementById('view-models') };
+  const views = { today: document.getElementById('view-today'), stock: stockEl, technical: document.getElementById('view-technical'), models: document.getElementById('view-models') };
   function route() {
     let hash;
     try { hash = decodeURIComponent((location.hash || '#today').slice(1)); } catch (e) { hash = 'today'; }
     let name = 'today';
-    if (hash === 'models') name = 'models';
+    if (hash === 'models' || hash === 'technical') name = hash;
     let code = state.stock;
     if (hash === 'stock' || hash.startsWith('stock-')) { name = 'stock'; code = hash.slice('stock-'.length) || state.stock; }
     Object.keys(views).forEach(k => { views[k].hidden = k !== name; });
@@ -1611,6 +1617,7 @@
       status.then(show);
     }
     if (name === 'stock') renderStock(code);
+    if (name === 'technical') window.TwpTechnical.load();
     if (name === 'models') { renderModelTable(); renderIcChart(); renderEtl(); renderQuality(); renderCorrections(); }
     window.scrollTo(0, 0);
   }

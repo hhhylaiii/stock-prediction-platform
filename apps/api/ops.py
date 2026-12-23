@@ -33,6 +33,8 @@ MODEL_CHECK_PREFIXES = ("output_", "monitor_", "model_", "research_")
 CORRECTIONS_CACHE_KEY = "api:data-quality:corrections"
 SHADOW_CHECK = "research_shadow"
 STOCK_CODES = "first"
+TECHNICAL_CHECKS = ("research_technical", "research_technical_fit")
+RAW_ERROR = "error"
 
 
 class EtlRunSerializer(serializers.ModelSerializer[EtlRun]):
@@ -62,11 +64,15 @@ def without_codes(value: Any) -> Any:
 
 
 def model_check(entry: dict[str, Any]) -> dict[str, Any]:
-    """A model check as served; the shadow books' notes go out without their stock codes."""
+    """A model check as served: shadow notes lose their stock codes, technical runs their error."""
     check = {field: entry[field] for field in MODEL_CHECK_FIELDS}
-    if check["check_name"] != SHADOW_CHECK:
-        return check
-    return {**check, "detail": without_codes(check["detail"])}
+    name, detail = check["check_name"], check["detail"]
+    if name == SHADOW_CHECK:
+        return {**check, "detail": without_codes(detail)}
+    if name in TECHNICAL_CHECKS:
+        kept = {key: value for key, value in detail.items() if key != RAW_ERROR}
+        return {**check, "detail": kept}
+    return check
 
 
 def session_summary(day: date, logs: list[dict[str, Any]]) -> dict[str, Any]:

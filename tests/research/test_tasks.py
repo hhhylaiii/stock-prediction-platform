@@ -117,7 +117,7 @@ def ran(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, date, bool]]:
 def sent(monkeypatch: pytest.MonkeyPatch) -> list[tuple[date, str, str]]:
     calls: list[tuple[date, str, str]] = []
     monkeypatch.setattr(
-        "apps.research.tasks.dispatch",
+        "apps.research.markers.dispatch",
         lambda rows: calls.extend((row.date, row.check_name, row.severity) for row in rows),
     )
     return calls

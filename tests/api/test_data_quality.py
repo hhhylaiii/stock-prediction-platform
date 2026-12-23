@@ -11,7 +11,7 @@ from apps.etl.models import DataQualityLog
 from apps.etl.quality import CHECKS, should_run_prediction
 from apps.market.adjust import ADJ_CHECK, _merged
 from apps.market.models import TradingCalendar
-from apps.research import tasks
+from apps.research import markers, tasks
 from apps.research.evaluation import ALERT_SHARE
 from apps.research.feature_coverage import CHECK as COVERAGE_CHECK
 from apps.research.gates import Gate, SlotGates
@@ -19,6 +19,7 @@ from apps.research.predict import Slot
 from apps.research.promotion import _failed, _note
 from apps.research.runs import RunError
 from apps.research.shadow import SHADOW_CHECK
+from apps.research.technical import tasks as technical_tasks
 from tests.api.conftest import envelope_of, sessions_until, taipei
 
 pytestmark = pytest.mark.usefixtures("calendar_in_db")
@@ -152,7 +153,7 @@ def test_research_schedule_checks_sit_with_the_model_checks(
     def broken(day: date, build: bool) -> str:
         raise RuntimeError("boom")
 
-    monkeypatch.setattr(tasks, "dispatch", lambda rows: None)
+    monkeypatch.setattr(markers, "dispatch", lambda rows: None)
     monkeypatch.setattr(tasks, "promote", refused)
     monkeypatch.setattr(tasks, "first_day", lambda run_key: OCT_30)
     monkeypatch.setattr(tasks, "_rebuild_notes", broken)
@@ -243,6 +244,21 @@ def test_the_shadow_notes_reach_the_api_without_their_stock_codes(client: Client
         ["Z901", "Z902"],
         ["Z903", "Z904"],
     ]
+
+
+@time_machine.travel(FRIDAY_NIGHT, tick=False)
+@pytest.mark.parametrize("check", [technical_tasks.LIST_CHECK, technical_tasks.FIT_CHECK])
+def test_a_technical_run_s_raw_error_stays_in_the_log(client: Client, check: str) -> None:
+    kept = {"reason": "error", "failed": "2026-10-29", "seconds": 3.2}
+    log_all(OCT_30)
+    log(OCT_30, check, Severity.WARNING, **kept, error="FileNotFoundError: /srv/models/x.txt")
+
+    response = client.get("/api/data-quality", {"days": 1})
+
+    assert "FileNotFoundError" not in response.content.decode()
+    [run] = envelope_of(response)["data"][0]["model_checks"]
+    assert (run["check_name"], run["detail"]) == (check, kept)
+    assert "error" in DataQualityLog.objects.get(check_name=check).detail
 
 
 @time_machine.travel(FRIDAY_NIGHT, tick=False)

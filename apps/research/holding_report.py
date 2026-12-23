@@ -7,6 +7,7 @@ import pandas as pd
 
 from apps.research.holding import Market, Mask, Matrix
 from apps.research.metrics.stats import newey_west_t
+from apps.research.metrics.turnover import yearly_turnover
 
 MONTH_DAYS = 21
 YEAR_DAYS = 252
@@ -65,7 +66,7 @@ def summarise(
     value = daily["value"].to_numpy(dtype=np.float64)
     net = value[1:] / value[:-1] - 1
     cost = daily["paid"].to_numpy(dtype=np.float64)[1:] / value[:-1]
-    turnover = daily["traded"].to_numpy(dtype=np.float64)[1:] / value[:-1] / 2
+    traded = daily["traded"].to_numpy(dtype=np.float64)
     excess = net - universe[at]
     years = len(net) / YEAR_DAYS
     peak = np.maximum.accumulate(value)
@@ -80,7 +81,7 @@ def summarise(
         "ew_cagr": _compound(universe[at], years),
         "index_cagr": _compound(index[at], years),
         "drawdown": float((value / peak - 1).min()) * 100,
-        "turnover_yr": turnover.mean() * YEAR_DAYS,
+        "turnover_yr": yearly_turnover(traded, value, YEAR_DAYS),
         "held": daily["held"].to_numpy(dtype=np.float64)[1:].mean(),
         "days": float(len(net)),
     }

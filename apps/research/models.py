@@ -4,7 +4,19 @@ from django.db import models
 from django.utils import timezone
 
 from apps.market.models import finite
+from apps.research.columns import (
+    FILL_STATUSES,
+    LIST_STATUSES,
+    BookPhase,
+    BookStatus,
+    unit_interval,
+)
 from apps.research.features.registry import FEATURES
+from apps.research.technical.models import (  # noqa: F401
+    TechnicalBookDay,
+    TechnicalSignal,
+    TechnicalTrade,
+)
 
 OUTPUT_HORIZONS = [5, 20]
 REST_FEATURE = "_rest"
@@ -15,16 +27,6 @@ def horizon_known(table: str) -> models.CheckConstraint:
     return models.CheckConstraint(
         condition=models.Q(horizon__in=OUTPUT_HORIZONS), name=f"{table}_horizon_known"
     )
-
-
-def unit_interval(*fields: str) -> models.Q:
-    """Each column is NULL or within [0, 1]."""
-    condition = models.Q()
-    for field in fields:
-        condition &= models.Q(**{f"{field}__gte": 0, f"{field}__lte": 1}) | models.Q(
-            **{f"{field}__isnull": True}
-        )
-    return condition
 
 
 def ordered(low: str, high: str) -> models.Q:
@@ -524,18 +526,6 @@ class BacktestMetric(models.Model):
         return f"{self.run_key} {self.model_type} {self.metric} {self.grain} {self.period_start}"
 
 
-class BookPhase(models.TextChoices):
-    LIST = "list", "名單"
-    FILL = "fill", "成交"
-
-
-class BookStatus(models.TextChoices):
-    LISTED = "listed", "有名單"
-    NO_PREDICTION = "no_prediction", "當天無預測"
-    TRADED = "traded", "照名單結算"
-    IDLE = "idle", "只估值"
-
-
 class BookAction(models.TextChoices):
     SELL = "sell", "賣出"
     KEEP = "keep", "續抱"
@@ -543,10 +533,6 @@ class BookAction(models.TextChoices):
     BACKUP = "backup", "備位"
     SETTLE = "settle", "結算"
     STUCK = "stuck", "賣不掉"
-
-
-LIST_STATUSES = [BookStatus.LISTED.value, BookStatus.NO_PREDICTION.value]
-FILL_STATUSES = [BookStatus.TRADED.value, BookStatus.IDLE.value]
 
 
 class HoldingBookDay(models.Model):
