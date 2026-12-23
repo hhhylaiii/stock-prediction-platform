@@ -5,6 +5,7 @@ from datetime import date
 
 import numpy as np
 
+from apps.etl.models import EtlRun
 from apps.market.calendar import TradingDays
 from apps.market.models import DailyPrice, MarketHistory, StockMaster, TradingCalendar
 from apps.research.models import ModelObjective, ModelRun, Prediction
@@ -54,6 +55,7 @@ def save_history(seed: int = 4) -> TradingDays:
         MarketHistory(stock_id=stock, start_date=date(2020, 1, 2), market="TWSE")
         for stock in STOCKS
     )
+    land(DAYS[0], DAYS[-1])
     DailyPrice.objects.bulk_create(
         DailyPrice(
             stock_id=stock,
@@ -71,6 +73,15 @@ def save_history(seed: int = 4) -> TradingDays:
         if not halted[at, k]
     )
     return TradingDays.from_db()
+
+
+def land(first: date, last: date) -> None:
+    """Successful runs of both markets' prices and dividends over the days."""
+    EtlRun.objects.bulk_create(
+        EtlRun(source=source, dataset=dataset, start_date=first, end_date=last, status="success")
+        for source in ("twse", "tpex")
+        for dataset in ("daily_price", "dividend_event")
+    )
 
 
 def rank_run(run_id: str = "rank.lightgbm.h5") -> ModelRun:
