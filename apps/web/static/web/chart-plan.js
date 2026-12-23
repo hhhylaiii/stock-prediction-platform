@@ -142,7 +142,7 @@
   const WORDS = {
     held: (data) => '持有中（折扣加滑價那本帳），' + data.position.entry_date + ' 進場。',
     listed: (data) => data.signal_date + ' 的候選，進場、停損、停利參考用當天收盤估的，成交後改用實際進場價。',
-    levels: (data) => '不在 ' + data.signal_date + ' 的候選名單，也沒有持有，只畫支撐與壓力。'
+    levels: (data) => '不在 ' + data.signal_date + ' 的候選名單，折扣加滑價那本帳也沒有持有，只畫支撐與壓力。'
   };
   const LATE = { failed: '清單這次沒有產生', running: '今天的清單還在跑', stale: '清單已經過期' };
 
@@ -161,7 +161,7 @@
 
     const ready = () => state.on && Boolean(state.plan) && state.fits;
     const width = () => (chart.getSize('candle_pane', 'main') || { width: 0 }).width;
-    const dayGap = () => (ready() ? roomFor(state.plan.lines, width(), o.measure) : 0);
+    const dayGap = () => (ready() ? Math.min(roomFor(state.plan.lines, width(), o.measure), o.limit()) : 0);
 
     function settle() {
       if (!alive) return;
@@ -170,6 +170,11 @@
       if (!bars || !width() || wanted === gap || chart.getVisibleRange().to < bars) return;
       gap = wanted;
       o.fitGap();
+    }
+
+    function takeGap() {
+      gap = dayGap();
+      return gap;
     }
 
     function noteText() {
@@ -248,7 +253,7 @@
     return {
       start: load,
       bars: draw,
-      dayGap: dayGap,
+      takeGap: takeGap,
       resized: settle,
       destroy: () => { alive = false; },
       dataset: () => ({

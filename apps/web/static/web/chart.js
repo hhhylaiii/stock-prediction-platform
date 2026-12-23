@@ -75,7 +75,7 @@
       pane: pane,
       code: code,
       rightGap: RIGHT_GAP,
-      planGap: () => (opts.range ? Math.min(plan.dayGap(), planLimit) : plan.dayGap()),
+      planGap: () => plan.takeGap(),
       period: () => opts.period,
       basis: () => opts.basis,
       span: () => (data.rows.length ? [data.rows[0].date, data.rows[data.rows.length - 1].date] : null),
@@ -94,6 +94,7 @@
       basis: () => opts.basis,
       anchor: () => data.anchor,
       measure: lib.utils.calcTextWidth,
+      limit: () => (opts.range ? planLimit : Infinity),
       fitGap: () => {
         if (opts.range) fitBars((paneWidth() - chart.getOffsetRightDistance()) / chart.getBarSpace().bar);
         else chart.setOffsetRightDistance(view.gap());
