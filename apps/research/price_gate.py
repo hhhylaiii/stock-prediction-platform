@@ -11,6 +11,7 @@ DAILY_PRICE = "daily_price"
 PRICE_JOBS = [
     (source, dataset) for source in ("twse", "tpex") for dataset in (DAILY_PRICE, DIVIDEND_EVENT)
 ]
+PRICES_INCOMPLETE = "prices_incomplete"
 MOSTLY_MISSING = f"{MISSING}.{DAILY_PRICE}"
 
 
