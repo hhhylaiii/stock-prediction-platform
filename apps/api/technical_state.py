@@ -110,7 +110,7 @@ def _of_run(at: Standing, severity: str, detail: dict[str, Any]) -> Standing:
         return replace(at, state="running", reason=STARTED)
     if reason == STARTED:
         return replace(at, state="failed", reason=INTERRUPTED)
-    known = reason if reason in FAILURES else UNKNOWN
+    known = reason if isinstance(reason, str) and reason in FAILURES else UNKNOWN
     return replace(
         at,
         state="failed",

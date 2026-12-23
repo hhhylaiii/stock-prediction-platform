@@ -9,7 +9,7 @@
   let performanceToken = 0;
 
   const TAGS = { long_black: '急跌長黑', uptrend_pullback: '多頭回檔', volume_surge: '爆量上漲' };
-  const WAITED_FOR = { 'twse.daily_price': '上市日行情', 'twse.dividend_event': '上市除權息', 'tpex.daily_price': '上櫃日行情', 'tpex.dividend_event': '上櫃除權息', 'missing_values.daily_price': '日行情缺太多' };
+  const WAITED_FOR = { 'twse.daily_price': '上市日行情', 'twse.dividend_event': '上市除權息', 'tpex.daily_price': '上櫃日行情', 'tpex.dividend_event': '上櫃除權息', 'missing_values.daily_price': '有一個市場過半股票沒有價格' };
   const FAILURES = {
     prices_incomplete: '那天的行情還沒到齊',
     timeout: '跑太久，超過時間上限',
