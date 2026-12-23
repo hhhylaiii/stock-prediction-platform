@@ -94,6 +94,23 @@ def _after(day: date, sessions: int, calendar: TradingDays) -> date | None:
         return None
 
 
+def trade_day(shown: TechnicalBookDay, calendar: TradingDays) -> date:
+    """The session the list trades on; the stored one may have been closed since."""
+    return _after(shown.signal_date, 1, calendar) or shown.trade_date
+
+
+def moved_check(
+    check: str | None, listed: date, trade: date, calendar: TradingDays
+) -> date | str | None:
+    """The next check, as many sessions after the actual trade day as after the stored one."""
+    if check is None or trade == listed:
+        return check
+    day = date.fromisoformat(check)
+    return _after(
+        trade, sum(session > listed for session in calendar.between(listed, day)), calendar
+    )
+
+
 def trade_part(trade: TechnicalTrade, day: date, prices: Prices, calendar: TradingDays) -> Row:
     """An open trade as of the list's day; its return is before any cost."""
     basis = prices.basis(trade.stock_id, trade.entry_date)
@@ -132,10 +149,12 @@ def holding_part(
     trade: TechnicalTrade | None,
     signal: TechnicalSignal | None,
     prices: Prices,
-    day: date,
+    shown: TechnicalBookDay,
     calendar: TradingDays,
 ) -> Row:
     """What the next open does with a holding, its trade and, while in the pool, its signal."""
+    day, trades_on = shown.signal_date, trade_day(shown, calendar)
+    check = moved_check(action["next_check_date"], shown.trade_date, trades_on, calendar)
     pool: Row = {"rank_pct": None, "tags": [], "support": None, "resistance": None}
     if signal is not None:
         part = signal_part(signal, prices, True)
@@ -144,6 +163,7 @@ def holding_part(
         raise ValueError(f"{action['stock_id']} is held on {day} without an open trade")
     return {
         **{field: action[field] for field in ACTION_FIELDS},
+        "next_check_date": check,
         **trade_part(trade, day, prices, calendar),
         **pool,
     }
@@ -169,6 +189,7 @@ def list_part(shown: TechnicalBookDay | None, calendar: TradingDays) -> Row:
     model = None if run is None else {"trained_to": run.train_end, "first_signal": run.first_signal}
     return {
         **{field: getattr(shown, field) for field in LIST_FIELDS},
+        "trade_date": trade_day(shown, calendar),
         "first_check_date": _after(shown.signal_date, 1 + CHECK_EVERY, calendar),
         "model": model,
     }
@@ -214,7 +235,7 @@ def day_parts(shown: TechnicalBookDay | None, calendar: TradingDays) -> Row:
                 "name": names.get(stock),
                 "in_full": stock in full,
                 **holding_part(
-                    action, trades.get(stock), signals.get(stock), prices, day, calendar
+                    action, trades.get(stock), signals.get(stock), prices, shown, calendar
                 ),
                 "bars": prices.bars(stock),
             }
@@ -271,11 +292,11 @@ def stock_parts(stock: str, shown: TechnicalBookDay | None, calendar: TradingDay
     prices = load_prices([stock], day, _entries(trades.values()), calendar)
     position = None
     if action is not None:
-        part = holding_part(action, trades.get(stock), signal, prices, day, calendar)
+        part = holding_part(action, trades.get(stock), signal, prices, shown, calendar)
         position = {"in_full": stock in full_holdings(day), **part}
     return {
         "signal_date": day,
-        "trade_date": shown.trade_date,
+        "trade_date": trade_day(shown, calendar),
         "in_pool": signal is not None,
         "signal": None if signal is None else signal_part(signal, prices, action is not None),
         "position": position,
