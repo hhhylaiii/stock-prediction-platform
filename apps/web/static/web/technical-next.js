@@ -110,7 +110,7 @@
 
   function html(d, asked, limits) {
     const old = WITHOUT_LIST.includes(d.state) && d.signal_date;
-    return '<h2 id="technical-next-title">' + esc(titleText(d, asked)) + '</h2>' + planPart(d, limits) +
+    return '<h2>' + esc(titleText(d, asked)) + '</h2>' + planPart(d, limits) +
       (old ? '<p class="t-old">下面是舊的：' + md(d.signal_date) + ' 收盤的資料，' + md(d.trade_date) + ' 開盤用。</p>' : '') + topPart(d, limits);
   }
 

@@ -235,6 +235,15 @@ def test_the_first_list_has_nothing_to_compare_with(client: Client) -> None:
     assert [row["is_new"] for row in data["candidates"]] == [None] * 10
 
 
+def test_a_list_after_only_a_day_without_scores_has_nothing_to_compare_with(client: Client) -> None:
+    add_lists(OCT_29, OCT_30, scored=0)
+    add_lists(OCT_30, NOV_2)
+    rank(OCT_30, STOCKS)
+    data = day_of(client)
+    assert data["compared"] is None
+    assert [row["is_new"] for row in data["candidates"]] == [None] * 10
+
+
 def test_new_means_outside_the_first_eight_of_the_list_before(client: Client) -> None:
     """The weekend between the two days changes nothing; ninth before is new, ninth now is not."""
     add_lists(OCT_30, NOV_2)
