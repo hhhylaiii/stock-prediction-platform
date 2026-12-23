@@ -8,6 +8,7 @@ from apps.etl.models import DataQualityLog
 from apps.market.calendar import TradingDays
 from apps.market.models import IndexDaily
 from apps.research import shadow, tasks
+from apps.research.lock import ResearchBusyError
 from apps.research.models import (
     HoldingBookAction,
     HoldingBookDay,
@@ -68,8 +69,13 @@ def shadow_alone(at: Callable[..., None]) -> list[list[Any]]:
 
 @pytest.mark.parametrize(
     ("error", "reason"),
-    [(RuntimeError("broken"), "error"), (SoftTimeLimitExceeded(), "timeout"), (None, None)],
-    ids=["raises", "times out", "no prediction"],
+    [
+        (RuntimeError("broken"), "error"),
+        (SoftTimeLimitExceeded(), "timeout"),
+        (ResearchBusyError("held"), "lock_busy"),
+        (None, None),
+    ],
+    ids=["raises", "times out", "lock is busy", "no prediction"],
 )
 def test_the_predictions_and_the_h70_book_are_the_same_whatever_the_list_does(
     error: Exception | None,
