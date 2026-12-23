@@ -33,9 +33,10 @@ def eventful(days: int = 40) -> Market:
         floor = np.ceil(round(closes[at - 1, LOCKED], 2) * 0.9 * 100) / 100
         for grid in (opens, highs, lows, closes):
             grid[at, LOCKED] = floor
-    top = closes[4, JUMPED] * 1.1
-    opens[5, JUMPED] = highs[5, JUMPED] = closes[5, JUMPED] = top
-    halted[4:6, JUMPED] = halted[7:12, LOCKED] = False
+    for at in (1, 5):
+        top = closes[at - 1, JUMPED] * 1.1
+        opens[at, JUMPED] = highs[at, JUMPED] = closes[at, JUMPED] = top
+    halted[:6, JUMPED] = halted[7:12, LOCKED] = False
     changed = replace(
         market, opens=opens, highs=highs, lows=lows, closes=closes, halted=halted, delist={GONE: 15}
     )
