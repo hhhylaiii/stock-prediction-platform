@@ -66,7 +66,7 @@ def plan_of(actions: Iterable[Mapping[str, Any]], order: Sequence[str], scored: 
     """The buys of the book's entries, for the first places of the list in buying order.
 
     entries drops the unbuyable before it takes the best LOOKED_AT, so each one lets the next
-    place in; a stock that only unsold holdings stand before is never reached.
+    place in. Holdings are taken to trade: a kept one that cannot would let a place in too.
     """
     sells = {row["stock_id"]: row["reason"] for row in actions if row["next_action"] == "sell"}
     kept = tuple(row["stock_id"] for row in actions if row["next_action"] != "sell")
@@ -137,7 +137,6 @@ class Filled:
                     **_named(trade.stock_id, names),
                     "reason": trade.exit_reason,
                     "waited": trade.waited,
-                    "at_open": trade.exit_reason != Reason.STOP or bool(trade.waited),
                 }
                 for trade in self.left
             ],

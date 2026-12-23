@@ -220,10 +220,10 @@ def test_a_booked_day_tells_what_the_main_book_did(client: Client) -> None:
         "2026-10-30",
         [{"stock_id": STOCKS[10], "name": "名9911"}],
     )
-    assert [(r["stock_id"], r["reason"], r["waited"], r["at_open"]) for r in filled["sells"]] == [
-        (HELD[0], "gap", 0, True),
-        (HELD[1], "stop", 0, False),
-        (HELD[2], "stop", 1, True),
+    assert [(r["stock_id"], r["reason"], r["waited"]) for r in filled["sells"]] == [
+        (HELD[0], "gap", 0),
+        (HELD[1], "stop", 0),
+        (HELD[2], "stop", 1),
     ]
 
 

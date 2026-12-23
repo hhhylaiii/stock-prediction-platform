@@ -104,6 +104,18 @@ def test_a_backup_behind_a_holding_needs_more_halts_than_its_turn() -> None:
     assert bought(scores, kept, order[6:8])[0] == order[9]
 
 
+def test_a_kept_holding_that_cannot_trade_lets_one_more_in_than_planned() -> None:
+    """Known and told on the page: the plan takes every holding it keeps to trade."""
+    scores = [1 - k / 100 for k in range(POOL)]
+    order = ranked(scores)
+
+    plan = planned(order, order[:LOOKED_AT])
+
+    assert (plan.buys, plan.no_buy) == ((), "held")
+    assert bought(scores, order[:LOOKED_AT], []) == []
+    assert bought(scores, order[:LOOKED_AT], order[:1]) == [order[8]]
+
+
 def test_a_name_only_holdings_stand_before_is_no_backup() -> None:
     scores = [1 - k / 100 for k in range(POOL)]
     order = ranked(scores)
@@ -157,7 +169,7 @@ def test_a_stock_sold_at_the_open_can_be_bought_back() -> None:
     assert (plan.buys[0].stock, plan.mark(order[0])) == (order[0], "buy")
     assert (plan.sold, plan.mark(order[9])) == (
         (order[0],),
-        "skip" if not plan.backups else "backup",
+        "backup",
     )
 
 
@@ -179,10 +191,13 @@ def gapped(names: int, down: Sequence[int]) -> Any:
 
 
 def test_two_holdings_opening_under_their_stops_buy_one_more_than_planned() -> None:
-    """Nine held and none due, so one buy is planned; the gaps leave three slots, two are used."""
+    """Nine held and none due, so one buy is planned; the gaps leave three slots, two are used.
+
+    A closed weekday lies between the list and its trade day.
+    """
     held = [str(1000 + k) for k in (0, *range(12, 20))]
-    market = gapped(POOL, [12, 13])
-    ledger = Ledger(0.1, {stock: Held(DAYS[0], 0.1, 90.0, 0.1) for stock in held})
+    market = replace(gapped(POOL, [12, 13]), days=[DAYS[1], DAYS[3]])
+    ledger = Ledger(0.1, {stock: Held(DAYS[1], 0.1, 90.0, 0.1) for stock in held})
 
     plan = planned(ranked(market.score[0]), held)
     _, trades = step(market, ROW, ledger, DISCOUNTED)

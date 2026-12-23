@@ -146,7 +146,7 @@ def test_the_filters_narrow_the_cards_and_a_new_day_clears_them(
     expect(cards(page)).to_have_count(9)
     page.get_by_role("button", name="新進榜").click()
     expect(page.locator("#technical-candidates .placeholder")).to_have_text(
-        "這是第一份清單，不標新進榜。"
+        "這是第一份有分數的清單，不標新進榜。"
     )
 
 
@@ -165,12 +165,19 @@ def test_a_filter_without_a_buy_says_why(
 def test_a_booked_day_adds_what_was_done(
     page: Page, live_server: LiveServer, pool: list[date]
 ) -> None:
-    """The first list has no day before it; one holding fell to its stop during the day."""
+    """The first list has no day before it; every way out has its own words."""
     day, trade = pool[-2], pool[-1]
-    add_lists(day, trade, [keep(HELD[0], after(trade))])
+    add_lists(day, trade, [keep(stock, after(trade)) for stock in HELD[:4]])
     rank(day, POOL)
     add_fills(day, trade, 1.0, 1.0)
-    add_trade(pool[-3], day, HELD[0], **left(trade, "stop"))
+    ways: list[tuple[str, dict[str, object]]] = [
+        ("stop", {}),
+        ("gap", {}),
+        ("stop", {"waited": 2}),
+        ("delisted", {"waited": 4, "exit_price": None}),
+    ]
+    for stock, (reason, changes) in zip(HELD, ways, strict=False):
+        add_trade(pool[-3], day, stock, **left(trade, reason, **changes))
     add_trade(day, trade, POOL[0])
     add_trade(day, trade, POOL[2])
 
@@ -183,8 +190,31 @@ def test_a_booked_day_adds_what_was_done(
     )
     expect(block.locator(".t-do.bought dt")).to_have_text(f"實際買進{md(trade)} 已記帳")
     expect(said(page, "bought").locator(".t-name .muted")).to_have_text([POOL[0], POOL[2]])
-    expect(said(page, "sold")).to_contain_text("盤中碰到停損")
-    expect(block.locator(".t-compared")).to_contain_text("這是第一份清單，沒有前一天可以比")
+    expect(said(page, "sold").locator("li .faint")).to_have_text(
+        [
+            "盤中碰到停損",
+            "開盤跌破停損",
+            "待賣 2 個交易日後在開盤賣出，原因：碰到停損",
+            "下市，依最後收盤價結算",
+        ]
+    )
+    expect(block.locator(".t-do.buys dt")).to_have_text("預計買進空位 6 個，每天最多買 2 檔")
+    expect(block.locator(".t-compared")).to_contain_text("這是第一份有分數的清單，沒有更早的可以比")
+
+
+def test_an_open_that_passed_is_not_booked_until_the_next_morning(
+    page: Page, live_server: LiveServer, pool: list[date]
+) -> None:
+    add_lists(pool[-2], pool[-1])
+    rank(pool[-2], POOL)
+
+    visit(page, live_server)
+    page.locator("#technical-date").fill(pool[-2].isoformat())
+
+    expect(page.locator(".t-unbooked")).to_have_text(
+        "這個開盤已經過了，實際買賣要等下一個早上記帳。"
+    )
+    expect(page.locator(".t-filled")).to_have_count(0)
 
 
 def test_a_day_without_scores_buys_nothing_and_still_sells(
