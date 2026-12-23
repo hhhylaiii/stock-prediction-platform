@@ -11,7 +11,7 @@ from django.db.models import F
 from django.utils import timezone
 
 from apps.api.ops import STOCK_CODES
-from apps.etl.models import DataQualityLog
+from apps.etl.models import DataQualityLog, EtlRun
 from apps.market.calendar import TradingDays
 from apps.market.models import DailyPrice, IndexDaily, StockMaster, TradingCalendar
 from apps.research import candidate_scores, markers, shadow, tasks
@@ -30,6 +30,7 @@ from apps.research.models import (
     ShadowArtifact,
     ShadowScore,
 )
+from apps.research.price_gate import PRICE_JOBS
 from apps.research.shadow import SHADOW_CHECK, Outcome, Spec, all_books, budget, record_books
 
 pytestmark = pytest.mark.django_db
@@ -113,6 +114,11 @@ def market(days: list[date]) -> list[date]:
     LabelDaily.objects.bulk_create(labels)
     IndexDaily.objects.bulk_create(
         IndexDaily(index_id="TAIEX_TR", date=day, close=100 + n) for n, day in enumerate(days)
+    )
+    EtlRun.objects.bulk_create(
+        EtlRun(source=source, dataset=dataset, start_date=day, end_date=day, status="success")
+        for source, dataset in PRICE_JOBS
+        for day in days
     )
     return days
 

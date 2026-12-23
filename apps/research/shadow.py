@@ -63,6 +63,7 @@ from apps.research.models import (
     Prediction,
     ShadowScore,
 )
+from apps.research.price_gate import PRICES_INCOMPLETE, missing_prices
 
 SHADOW_CHECK = "research_shadow"
 BUDGET_SECONDS = 60.0
@@ -431,12 +432,29 @@ def _advance(book: str, spec: Spec, session: date, inputs: Inputs) -> Progress:
                 notes += note
             if trade > session or not labels_settled(signal):
                 return Progress(listed, done, signal.isoformat(), notes)
+            missing = missing_prices(trade) if trade < session else []
+            if missing:
+                notes.append(_unlanded(book, spec, signal, trade, missing))
+                return Progress(listed, done, signal.isoformat(), notes)
             ledger, note = _write_fill(book, spec.rule, lists[signal], ledger, inputs)
         except Exception as error:
             raise ShadowStuckError(book, signal) from error
         done.append(signal.isoformat())
         notes += note
     return Progress(listed, done, None, notes)
+
+
+def _unlanded(
+    book: str, spec: Spec, signal: date, trade: date, missing: list[str]
+) -> dict[str, Any]:
+    """A caught-up fill waiting for its trade day: the morning's gate looked at its own session."""
+    waits = {"trade_date": trade.isoformat(), "missing": missing}
+    return {
+        "book": book,
+        "role": spec.role,
+        "signal_date": signal.isoformat(),
+        PRICES_INCOMPLETE: waits,
+    }
 
 
 def _check_order(signal: date, lists: Mapping[date, HoldingBookDay]) -> None:
