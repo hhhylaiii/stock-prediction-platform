@@ -17,6 +17,7 @@ ASSETS = (
     "web/chart-forecast-view.js",
     "web/chart-forecast.js",
     "web/chart-indicators.js",
+    "web/chart-plan.js",
     "web/chart-theme.js",
     "web/chart.js",
     "web/prefs.js",

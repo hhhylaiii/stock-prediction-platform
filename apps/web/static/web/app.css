@@ -191,6 +191,7 @@ a.trow:hover{background:var(--hover);color:var(--ink)}
 .tech-fc-bar input[type=text]{width:96px}
 .tech-fc-bar .ghost{height:28px;padding:0 10px;font-size:12px}
 .tech-past{color:var(--model)}
+#tech-plan-note{margin-bottom:10px}
 #tech-pane:fullscreen{background:var(--bg);padding:16px;overflow:auto}
 #tech-pane:fullscreen .tech-chart{height:calc(max(520px, 100vh - 360px) + var(--panes-extra,0px))}
 @media (max-width:640px){.tech-chart{height:calc(380px + var(--panes-extra,0px))}.tech-bar .seg button{padding:0 9px}
