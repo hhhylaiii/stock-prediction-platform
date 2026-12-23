@@ -8,11 +8,19 @@ from apps.etl.models import DataQualityLog, EtlRun
 from apps.etl.quality import MISSING
 from apps.research import shadow
 from apps.research.candidate_scores import Scored
-from apps.research.models import BookPhase, HoldingBookAction, HoldingBookDay
+from apps.research.models import (
+    BookPhase,
+    BookStatus,
+    HoldingBookAction,
+    HoldingBookDay,
+    Prediction,
+)
 from apps.research.price_gate import MOSTLY_MISSING, PRICE_JOBS
-from apps.research.shadow import record_books
+from apps.research.shadow import Spec, record_books
 from tests.research.test_shadow import (
     CANDIDATE_BOOKS,
+    FIRST,
+    RULE,
     at,
     clock,
     days,
@@ -164,3 +172,59 @@ def test_a_candidate_book_waits_on_the_same_day_as_c0(
     ]
     assert signals("T", BookPhase.FILL) == market[:2]
     assert signals("T-C1", BookPhase.FILL) == []
+
+
+def test_a_day_landing_in_parts_keeps_the_book_waiting_until_the_last_part(
+    market: list[date], clock: dict[str, datetime]
+) -> None:
+    mornings(market[:2], clock)
+    prices, dividends = (lost(market[3], "tpex", job) for job in ("daily_price", "dividend_event"))
+
+    first = mornings(market[4:5], clock)[0]
+    prices()
+    second = mornings(market[5:6], clock)[0]
+    dividends()
+    third = mornings(market[6:7], clock)[0]
+
+    said = [
+        [note["prices_incomplete"]["missing"] for note in outcome.detail["notes"]]
+        for outcome in (first, second, third)
+    ]
+    assert said == [[["tpex.daily_price", "tpex.dividend_event"]], [["tpex.dividend_event"]], []]
+    assert signals("T", BookPhase.FILL) == market[:6]
+
+
+def test_books_waiting_on_different_days_write_what_each_writes_alone(
+    market: list[date], clock: dict[str, datetime]
+) -> None:
+    """The book that starts later waits on a later day; the earlier one never moves it."""
+    books = {"T": Spec(RULE, FIRST), "L": Spec(RULE, market[4])}
+    alone = {}
+    for name, spec in books.items():
+        mornings(market[:7], clock, {name: spec})
+        alone[name] = content(name)
+        cleared()
+    mornings(market[:2], clock, books)
+    early, late = (lost(day, "twse", "daily_price") for day in (market[3], market[5]))
+
+    outcome = mornings(market[6:7], clock, books)[0]
+
+    waits = {name: got["waiting"] for name, got in outcome.detail["books"].items()}
+    assert waits == {"T": market[2].isoformat(), "L": market[4].isoformat()}
+    early()
+    late()
+    mornings(market[6:7], clock, books)
+    assert {name: content(name) for name in books} == alone
+
+
+def test_a_landed_day_without_predictions_is_listed_as_such(
+    market: list[date], clock: dict[str, datetime]
+) -> None:
+    """The gate kept that day's morning from predicting; landing its prices predicts nothing."""
+    mornings(market[:2], clock)
+    Prediction.objects.filter(date=market[3]).delete()
+
+    mornings(market[4:5], clock)
+
+    listed = HoldingBookDay.objects.get(book="T", signal_date=market[3], phase=BookPhase.LIST)
+    assert listed.status == BookStatus.NO_PREDICTION
