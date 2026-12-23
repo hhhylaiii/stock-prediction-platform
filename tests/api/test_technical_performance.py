@@ -58,6 +58,19 @@ def test_each_book_starts_at_one_on_the_first_signal_day(client: Client, two_fil
     assert [point["value"] for point in full["points"]] == [1.0, 0.97, 1.03]
 
 
+def test_the_turnover_is_a_245_day_year_over_the_day_before_s_value(
+    client: Client, two_fills: None
+) -> None:
+    books = live(client)["books"]
+
+    assert books["discounted"]["turnover"] == pytest.approx(
+        (0.5 / 1.0 + 0.2 / 0.98) / 2 / 2 * 245, abs=1e-6
+    )
+    assert books["full"]["turnover"] == pytest.approx(
+        (0.5 / 1.0 + 0.2 / 0.97) / 2 / 2 * 245, abs=1e-6
+    )
+
+
 def test_a_list_without_a_fill_has_a_start_but_no_return(client: Client, db: None) -> None:
     add_model(OCT_28)
     add_lists(OCT_28, OCT_29)
@@ -65,7 +78,7 @@ def test_a_list_without_a_fill_has_a_start_but_no_return(client: Client, db: Non
     book = live(client)["books"]["discounted"]
 
     assert book["points"] == [{"date": "2026-10-28", "value": 1.0}]
-    assert (book["return"], book["max_drawdown"]) == (None, None)
+    assert (book["return"], book["max_drawdown"], book["turnover"]) == (None, None, None)
 
 
 def test_the_index_starts_with_the_books_and_blanks_a_missing_close(

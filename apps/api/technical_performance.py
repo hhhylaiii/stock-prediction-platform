@@ -5,6 +5,7 @@ from datetime import date
 from itertools import accumulate
 from typing import Any
 
+import numpy as np
 from django.db.models import Avg, Count, Max, Min, Q
 from rest_framework.request import Request
 from rest_framework.response import Response
@@ -14,10 +15,12 @@ from apps.api.stocks import RATIO_DIGITS
 from apps.api.technical_state import MAIN_BOOK, main_lists
 from apps.api.views import ReadOnlyView
 from apps.market.models import IndexDaily, IndexId
+from apps.research.metrics.turnover import yearly_turnover
 from apps.research.models import BookPhase, TechnicalBookDay, TechnicalTrade
 from apps.research.technical.costs import DISCOUNTED, FULL
 from apps.research.technical.models import TechnicalBook
 from apps.research.technical.position import Reason
+from apps.research.technical.summary import YEAR_DAYS
 
 TARGET_DAYS = 60
 START_VALUE = 1.0
@@ -37,6 +40,13 @@ def growth(values: Sequence[float]) -> Row:
     peaks = accumulate(values, max)
     falls = (value / peak - 1 for value, peak in zip(values, peaks, strict=True))
     return {"return": rounded(values[-1] / values[0] - 1), "max_drawdown": rounded(min(falls))}
+
+
+def turnover(traded: Sequence[float], values: Sequence[float]) -> float | None:
+    """A year's turnover from the fills' trades and the values with their start before them."""
+    if not traded:
+        return None
+    return rounded(yearly_turnover(np.array([0.0, *traded]), np.array(values), YEAR_DAYS))
 
 
 def trades_part(cost: str) -> Row:
@@ -81,8 +91,8 @@ def live_part() -> Row:
     )
     fills: dict[str, list[Row]] = {}
     filled = TechnicalBookDay.objects.filter(phase=BookPhase.FILL).order_by("trade_date")
-    for book, day, value in filled.values_list("book", "trade_date", "value"):
-        fills.setdefault(book, []).append({"trade_date": day, "value": value})
+    for book, day, value, traded in filled.values_list("book", "trade_date", "value", "traded"):
+        fills.setdefault(book, []).append({"trade_date": day, "value": value, "traded": traded})
     opening = [] if span["first"] is None else [span["first"]]
     books = {}
     for book, cost in COSTS.items():
@@ -95,6 +105,7 @@ def live_part() -> Row:
                 for day, value in zip(days, values, strict=True)
             ],
             **growth(values),
+            "turnover": turnover([row["traded"] for row in rows], values),
             **trades_part(cost),
         }
     main = [*opening, *(row["trade_date"] for row in fills.get(MAIN_BOOK, []))]
