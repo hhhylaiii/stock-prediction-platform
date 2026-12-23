@@ -10,12 +10,14 @@ import pytest
 from celery.exceptions import SoftTimeLimitExceeded
 from django.core.management import call_command
 from django.core.management.base import CommandError
-from django.db.models import QuerySet
+from django.db.models import F, QuerySet
 from django.test import override_settings
 
-from apps.etl.models import DataQualityLog
+from apps.etl.models import DataQualityLog, EtlRun
+from apps.etl.quality import MISSING
 from apps.market.calendar import TradingDays
-from apps.research import tasks
+from apps.market.models import DailyPrice
+from apps.research import markers, tasks
 from apps.research.models import (
     TechnicalBookDay,
     TechnicalModel,
@@ -63,7 +65,7 @@ def frozen() -> TradingDays:
     rng = np.random.default_rng(9)
     for row in range(FROZEN, len(DAYS)):
         predict(DAYS[row], dict(zip(STOCKS, rng.random(len(STOCKS)).tolist(), strict=True)))
-    call_command("technical_fit", date=DAYS[FROZEN].isoformat(), stdout=StringIO())
+    training.fit_through(DAYS[FROZEN], calendar)
     return calendar
 
 
@@ -146,16 +148,17 @@ def test_missed_days_are_caught_up_as_the_mornings_would_have_written_them(
     assert [d.trade_date for d in fills.order_by("signal_date")] == DAYS[FIRST + 1 : FIRST + 5]
     assert marker(FIRST + 3).detail["backfilled"] is True
     assert marker(FIRST + 3).severity == Severity.INFO
+    assert marker(FIRST + 3).detail["seconds"] >= 0
     last = marker(FIRST + 5).detail
     assert last["backfilled"] is False
     assert last["listed"] == [day.isoformat() for day in DAYS[FIRST + 1 : FIRST + 6]]
 
 
 def test_nothing_happens_before_the_first_model_s_first_day(at: Callable[..., None]) -> None:
-    save_history()
+    calendar = save_history()
     at(FIRST)
     assert run(FIRST) == "not started"
-    call_command("technical_fit", date=DAYS[FROZEN].isoformat(), stdout=StringIO())
+    training.fit_through(DAYS[FROZEN], calendar)
     assert run(FROZEN) == "not started"
     with override_settings(RESEARCH_SCHEDULE_ENABLED=False):
         assert run(FIRST) == fit(FIRST) == "disabled"
@@ -225,6 +228,102 @@ def test_the_days_done_before_a_stuck_one_are_kept(
     detail = marker(FIRST + 3).detail
     assert detail["failed"] == DAYS[FIRST + 2].isoformat()
     assert detail["listed"] == [DAYS[FIRST].isoformat(), DAYS[FIRST + 1].isoformat()]
+
+
+def gone(row: int, source: str, dataset: str) -> Callable[[], None]:
+    """Takes one run's day away; the returned call lands it again."""
+    EtlRun.objects.filter(source=source, dataset=dataset).update(end_date=DAYS[row - 1])
+    later = EtlRun.objects.create(
+        source=source,
+        dataset=dataset,
+        start_date=DAYS[row + 1],
+        end_date=DAYS[-1],
+        status="success",
+    )
+
+    def again() -> None:
+        EtlRun.objects.filter(pk=later.pk).update(start_date=DAYS[row])
+
+    return again
+
+
+def emptied(row: int) -> Callable[[], None]:
+    """The quality check of a day whose prices landed for one market only."""
+    markers.record(DAYS[row], MISSING, Severity.ERROR, {"table": "daily_price"}, alert=False)
+    return lambda: markers.record(DAYS[row], MISSING, Severity.INFO, {"table": "daily_price"})
+
+
+@pytest.mark.parametrize(
+    "lose",
+    [
+        lambda row: gone(row, "tpex", "daily_price"),
+        lambda row: gone(row, "twse", "dividend_event"),
+        emptied,
+    ],
+    ids=["no price run", "no dividend run", "mostly missing"],
+)
+def test_a_missed_day_waits_until_its_own_prices_are_complete(
+    lose: Callable[[int], Callable[[], None]], frozen: TradingDays, at: Callable[..., None]
+) -> None:
+    """One market's bars can be missing on a day the later morning's gate never looks at."""
+    at(FIRST)
+    run(FIRST)
+    before = stored()
+    land_again = lose(FIRST + 1)
+    at(FIRST + 2)
+
+    assert run(FIRST + 2) == "error"
+
+    assert stored() == before
+    detail = marker(FIRST + 2).detail
+    assert detail["failed"] == DAYS[FIRST + 1].isoformat()
+    assert "not complete" in detail["error"]
+    land_again()
+    assert run(FIRST + 2) == "done"
+    assert stored() != before
+
+
+def test_a_day_run_again_after_a_rewrite_keeps_every_row_as_first_recorded(
+    frozen: TradingDays, at: Callable[..., None]
+) -> None:
+    for row in range(FIRST, FIRST + 4):
+        at(row)
+        run(row)
+
+    def whole() -> list[list[dict[str, Any]]]:
+        models = (TechnicalBookDay, TechnicalSignal, TechnicalTrade)
+        return [[*model.objects.order_by("pk").values()] for model in models]
+
+    before = whole()
+    DailyPrice.objects.filter(date__lte=DAYS[FIRST + 2]).update(adj_factor=F("adj_factor") * 0.9)
+    at(FIRST + 3, time(7, 30))
+    assert run(FIRST + 3) == "done"
+    DataQualityLog.objects.all().delete()
+    assert run(FIRST + 3) == "done"
+
+    assert whole() == before
+
+
+@pytest.mark.parametrize("stopped", ["killed", "timeout"])
+def test_a_run_stopped_after_its_day_was_written_is_turned_to_done(
+    stopped: str,
+    frozen: TradingDays,
+    at: Callable[..., None],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for row in (FIRST, FIRST + 1):
+        at(row)
+        run(row)
+    whole = marker(FIRST + 1).detail
+    markers.record(DAYS[FIRST + 1], technical.LIST_CHECK, Severity.WARNING, {"reason": stopped})
+
+    at(FIRST + 2)
+    run(FIRST + 2)
+
+    settled = marker(FIRST + 1)
+    assert settled.severity == Severity.INFO
+    keys = ("listed", "filled", "backfilled", "notes")
+    assert {key: settled.detail[key] for key in keys} == {key: whole[key] for key in keys}
 
 
 def test_a_missing_or_changed_model_file_stops_the_list(
@@ -463,7 +562,8 @@ def test_a_fit_that_fails_keeps_the_last_model_and_only_a_refusal_ends_the_month
 
     assert fit(start) == code
 
-    assert marker(start, technical.FIT_CHECK).detail["reason"] == code
+    detail = marker(start, technical.FIT_CHECK).detail
+    assert (detail["reason"], detail["failed"]) == (code, DAYS[start].isoformat())
     assert sent == [(DAYS[start], technical.FIT_CHECK, Severity.WARNING)]
     at(start + 1)
     kept = model_on(DAYS[start + 1])
@@ -555,6 +655,9 @@ def test_training_rows_do_not_depend_on_how_many_stocks_are_read_at_a_time() -> 
 
 def test_the_command_says_what_it_froze_and_refuses_a_closed_day(tmp_path: Path) -> None:
     save_history()
+    with pytest.raises(CommandError, match="not the latest session"):
+        call_command("technical_fit", date=DAYS[FROZEN].isoformat())
+    DailyPrice.objects.filter(date__gt=DAYS[FROZEN]).delete()
     out = StringIO()
     left = tmp_path / "technical" / ".technical-2025-01-01-x.tmp"
     left.parent.mkdir()

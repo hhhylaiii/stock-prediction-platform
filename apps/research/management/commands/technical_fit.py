@@ -7,6 +7,7 @@ from django.core.management.base import BaseCommand, CommandError
 
 from apps.etl.management.options import required_date
 from apps.market.calendar import CalendarError, TradingDays
+from apps.market.models import DailyPrice
 from apps.research.lock import ResearchBusyError, research_lock
 from apps.research.technical.model import ModelError
 from apps.research.technical.training import fit_through
@@ -28,6 +29,8 @@ class Command(BaseCommand):
         try:
             if not calendar.is_trading_day(as_of):
                 raise CommandError(f"{as_of} is not a trading day")
+            if DailyPrice.objects.filter(date__gt=as_of).exists():
+                raise CommandError(f"{as_of} is not the latest session with prices")
             with research_lock(f"technical_fit {as_of}"):
                 row = fit_through(as_of, calendar)
         except (ModelError, ResearchBusyError, CalendarError) as error:

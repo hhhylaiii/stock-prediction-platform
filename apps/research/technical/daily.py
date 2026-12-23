@@ -8,6 +8,10 @@ from django.db import transaction
 from django.db.models import Max, Min
 from django.utils import timezone
 
+from apps.etl.adapters.corporate_actions import DIVIDEND_EVENT
+from apps.etl.models import DataQualityLog
+from apps.etl.quality import MISSING
+from apps.etl.runs import covered_days
 from apps.market.calendar import TradingDays
 from apps.research.columns import BookPhase
 from apps.research.models import TechnicalBookDay, TechnicalModel
@@ -20,7 +24,12 @@ from apps.research.technical.daybook import (
     write_list,
 )
 from apps.research.technical.listing import day_signals, platform_scores
+from apps.research.technical.models import TechnicalBook
 from apps.research.technical.store import load, model_on
+
+PRICE_JOBS = [
+    (source, dataset) for source in ("twse", "tpex") for dataset in ("daily_price", DIVIDEND_EVENT)
+]
 
 
 class StuckError(RuntimeError):
@@ -60,8 +69,37 @@ def is_due(session: date) -> bool:
     return first is not None and first <= session and (last is None or last < session)
 
 
+def written_on(signal: date) -> Written | None:
+    """What a committed day wrote, read back from its rows; None when it has no list."""
+    days = TechnicalBookDay.objects.filter(book=TechnicalBook.FULL)
+    listed = days.filter(signal_date=signal, phase=BookPhase.LIST).first()
+    if listed is None:
+        return None
+    filled = days.filter(trade_date=signal, phase=BookPhase.FILL).first()
+    before = None if filled is None else filled.signal_date
+    pool, scored = listed.pool_count or 0, listed.scored_count or 0
+    return Written(signal, before, listed.backfilled, pool, scored)
+
+
+def prices_complete(day: date) -> bool:
+    """Whether both markets' prices and dividends landed, with neither market mostly missing."""
+    emptied = DataQualityLog.objects.filter(
+        date=day,
+        check_name=MISSING,
+        severity=DataQualityLog.Severity.ERROR,
+        detail__table="daily_price",
+    )
+    landed = all(day in covered_days(source, dataset, [day]) for source, dataset in PRICE_JOBS)
+    return landed and not emptied.exists()
+
+
 def _write_day(signal: date, last: date | None, calendar: TradingDays) -> Written:
-    """Fill the last list on this day's prices, then list this day, in one transaction."""
+    """Fill the last list on this day's prices, then list this day, in one transaction.
+
+    The morning's gate saw only its own session, so a day caught up is checked here.
+    """
+    if not prices_complete(signal):
+        raise ValueError(f"the prices of {signal} are not complete")
     model = model_on(signal)
     if model is None:
         raise ValueError(f"no technical model scores {signal}")

@@ -25,7 +25,14 @@ from apps.research.markers import (
 )
 from apps.research.models import TechnicalModel
 from apps.research.resources import free_percent, peak_rss_mb
-from apps.research.technical.daily import StuckError, Written, advance, first_signal_day, is_due
+from apps.research.technical.daily import (
+    StuckError,
+    Written,
+    advance,
+    first_signal_day,
+    is_due,
+    written_on,
+)
 from apps.research.technical.store import (
     ChangedModelError,
     MissingModelError,
@@ -114,15 +121,29 @@ def _days(written: list[Written], backfilled: bool) -> Detail:
     }
 
 
+def _settle() -> None:
+    """Turn to done a warning whose day was written: its run was stopped before it could say so."""
+    left = DataQualityLog.objects.filter(check_name=LIST_CHECK, severity=Severity.WARNING)
+    for session in left.values_list("date", flat=True):
+        day = written_on(session)
+        if day is not None:
+            detail = {**_days([day], day.backfilled), "seconds": None}
+            record(session, LIST_CHECK, Severity.INFO, detail)
+
+
 def _list(run: Run, calendar: TradingDays) -> str:
     """Write the missing days; an earlier day caught up gets its own row turned to done."""
     written: list[Written] = []
     try:
         with research_lock(f"technical {run.session}"):
+            began = monotonic()
             for day in advance(run.session, calendar):
                 written.append(day)
                 if day.signal != run.session:
-                    record(day.signal, run.check, Severity.INFO, _days([day], day.backfilled))
+                    took = {"seconds": round(monotonic() - began, 1)}
+                    detail = {**_days([day], day.backfilled), **took}
+                    record(day.signal, run.check, Severity.INFO, detail)
+                began = monotonic()
         return run.finish(_days(written, bool(written) and written[-1].backfilled))
     except StuckError as stuck:
         detail = {**_days(written, False), "failed": stuck.signal.isoformat()}
@@ -139,6 +160,7 @@ def _listing(session: date, processes: Any) -> str:
     if processes != 1:
         return _refuse(LIST_CHECK, session, CONCURRENT, f"worker concurrency {processes}, not 1")
     alert_dead(LIST_CHECK)
+    _settle()
     calendar = TradingDays.from_db()
     rows = DataQualityLog.objects.filter(date=session, check_name=LIST_CHECK)
     if not is_due(session) and rows.filter(severity=Severity.INFO).exists():
@@ -216,7 +238,7 @@ def technical_fit(self: Task[Any, Any], day: str) -> str:
         with research_lock(f"technical_fit {day}"):
             row = fit_through(session, TradingDays.from_db())
     except Exception as error:
-        return run.fail(error)
+        return run.fail(error, {"failed": day})
     return run.finish(
         {"run_id": row.run_id, "rows": row.rows, "first_signal": row.first_signal.isoformat()}
     )
