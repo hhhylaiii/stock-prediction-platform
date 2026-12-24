@@ -3,8 +3,9 @@
 
   const { esc } = global.TwpChartTheme;
   const { LEVELS, swatch, candles, drawLines, has, md } = global.TwpTechnicalCharts;
+  const { newHtml, planHtml, filtersHtml, filtered, nameHtml, points, int, html: nextHtml } = global.TwpTechnicalNext;
   const el = id => document.getElementById(id);
-  const byId = { state: el('technical-state'), live: el('technical-live'), backtest: el('technical-backtest'), holdings: el('technical-holdings'), candidates: el('technical-candidates') };
+  const byId = { state: el('technical-state'), next: el('technical-next'), live: el('technical-live'), backtest: el('technical-backtest'), holdings: el('technical-holdings'), candidates: el('technical-candidates') };
   let token = 0;
   let performanceToken = 0;
 
@@ -32,10 +33,8 @@
   const signOf = x => x > 0 ? '+' : x < 0 ? '−' : '';
   const pct = (x, digits) => has(x) ? signOf(x) + Math.abs(x * 100).toFixed(digits === undefined ? 1 : digits) + '%' : '—';
   const plain = (x, digits) => has(x) ? (x * 100).toFixed(digits === undefined ? 1 : digits) + '%' : '—';
-  const points = x => has(x) ? (Math.floor(Math.round(x * 1000000) / 1000) / 10).toFixed(1) : '—';
   const score = x => has(x) ? points(x) + '%' : '—';
   const price = x => has(x) ? x.toLocaleString('en-US', { minimumFractionDigits: x < 500 ? 2 : 0, maximumFractionDigits: 2 }) : '—';
-  const int = x => Number(x).toLocaleString('en-US');
   const colored = x => !has(x) || x === 0 ? pct(x) : '<span style="color:var(--' + (x > 0 ? 'up' : 'down') + ')">' + pct(x) + '</span>';
   const errorBox = err => '<div class="error" role="alert">' + esc(err && err.message ? err.message : '發生錯誤。') + '</div>';
   const note = (text, cls) => '<p class="note' + (cls ? ' ' + cls : '') + '">' + text + '</p>';
@@ -99,7 +98,6 @@
       (d.backfilled ? note('這份清單過了原訂的開盤時間才補記，算法相同。', 'backfilled') : '');
   }
 
-  const nameHtml = row => '<a class="t-name" href="#stock-' + encodeURIComponent(row.stock_id) + '"><span class="muted">' + esc(row.stock_id) + '</span> ' + esc(row.name || '—') + '</a>';
   const tagsHtml = tags => (tags || []).map(tag => '<span class="t-tag">' + esc(TAGS[tag] || tag) + '</span>').join('');
 
   function levelsHtml(row, labels, dates) {
@@ -111,7 +109,7 @@
 
   function candidateHtml(row, d) {
     const own = Object.assign({}, row, { target_ref_pct: row.target_pct });
-    return '<article class="t-card" data-stock="' + esc(row.stock_id) + '"><header><span class="t-order">候補 ' + int(row.buy_order) + '</span>' + nameHtml(row) + (row.held ? '<span class="t-tag held">持有中</span>' : '') + tagsHtml(row.tags) + '<span class="t-score combined">綜合分數 ' + points(row.rank_pct) + '</span></header>' +
+    return '<article class="t-card" data-stock="' + esc(row.stock_id) + '"><header><span class="t-order">候補 ' + int(row.buy_order) + '</span>' + nameHtml(row) + (row.held ? '<span class="t-tag held">持有中</span>' : '') + newHtml(row) + planHtml(row) + tagsHtml(row.tags) + '<span class="t-score combined">綜合分數 ' + points(row.rank_pct) + '</span></header>' +
       candles(row, row.stock_id) +
       levelsHtml(own, {}, true) +
       '<p class="t-scores faint">進場參考 ' + price(row.entry_ref) + '（' + md(row.base_date) + ' 收盤）。候選池內百分位：技術 ' + score(row.tech_pct) + '、平台 5 日 ' + score(row.platform_pct) + '；平台在全部可交易股票內 ' + score(row.platform_pct_universe) + '。' + (d.first_check_date && !row.held ? md(d.trade_date) + ' 買進的話，第一次檢查 ' + md(d.first_check_date) + '。' : '') + '</p></article>';
@@ -142,9 +140,14 @@
       (rows.length ? '<div class="t-cards">' + rows.map(row => holdingHtml(row, d)).join('') + '</div>' : placeholder('目前沒有持有的股票。')) + extra;
   }
 
-  function renderCandidates(d) {
-    const rows = d.candidates || [];
-    byId.candidates.innerHTML = rows.length ? '<div class="t-cards">' + rows.map(row => candidateHtml(row, d)).join('') + '</div>' : placeholder(d.signal_date ? '這份清單沒有候選股。' : '還沒有清單。');
+  function renderCandidates(d, limits, chosen) {
+    if (!d.candidates.length) { byId.candidates.innerHTML = placeholder(d.signal_date ? '這份清單沒有候選股。' : '還沒有清單。'); return; }
+    const { rows, empty } = filtered(d, chosen, limits);
+    byId.candidates.innerHTML = filtersHtml(d, chosen) + (empty ? placeholder(esc(empty)) : '<div class="t-cards">' + rows.map(row => candidateHtml(row, d)).join('') + '</div>');
+    byId.candidates.querySelectorAll('[data-filter]').forEach(button => button.addEventListener('click', () => {
+      renderCandidates(d, limits, button.dataset.filter);
+      byId.candidates.querySelector('[data-filter="' + button.dataset.filter + '"]').focus();
+    }));
   }
 
   const RESULT_ROWS = [['報酬', book => colored(book.return)], ['最大回撤', book => pct(book.max_drawdown)]];
@@ -226,14 +229,16 @@
 
   async function loadSignals(mine, asked) {
     try {
-      const { data } = await global.TwpApi.get('technical/signals', { date: asked });
+      const { data, meta } = await global.TwpApi.get('technical/signals', { date: asked });
       if (mine !== token) return;
       byId.state.innerHTML = stateHtml(data, asked);
+      byId.next.innerHTML = nextHtml(data, asked, meta);
       renderHoldings(data);
-      renderCandidates(data);
+      renderCandidates(data, meta, 'all');
     } catch (err) {
       if (mine !== token) return;
       byId.state.innerHTML = errorBox(err);
+      byId.next.innerHTML = '';
       byId.holdings.innerHTML = '';
       byId.candidates.innerHTML = '';
     }

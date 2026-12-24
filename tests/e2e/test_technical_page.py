@@ -1,14 +1,16 @@
 import json
-from datetime import date
+from datetime import date, timedelta
 
 import pytest
 from django.utils import timezone
 from playwright.sync_api import Page, Route, expect
 from pytest_django.live_server_helper import LiveServer
 
+from apps.api import technical_plan
 from apps.etl.models import DataQualityLog
 from apps.market.calendar import TradingDays
 from apps.market.models import IndexDaily, TradingCalendar
+from apps.research.technical.daybook import opening
 from apps.research.technical.tasks import FIT_CHECK, LIST_CHECK
 from tests.api.conftest import add_bars, add_stock
 from tests.e2e.conftest import XSS_NAME, Seed
@@ -33,8 +35,17 @@ NAMES = {"9901": "甲一", "9902": "乙二", "9903": "丙三", "9904": XSS_NAME}
 
 
 @pytest.fixture
-def days(seeded: Seed) -> list[date]:
-    """The sessions before today; the last one is the day the page expects a list for."""
+def days(seeded: Seed, monkeypatch: pytest.MonkeyPatch) -> list[date]:
+    """The sessions before today; the last one is the day the page expects a list for.
+
+    Its open is always still ahead, whatever the hour the tests run at.
+    """
+    ahead = timezone.now() + timedelta(hours=1)
+    monkeypatch.setattr(
+        technical_plan,
+        "opening",
+        lambda day: opening(day) if day < timezone.localdate() else ahead,
+    )
     past = [day for day in seeded.sessions if day < timezone.localdate()]
     for stock, name in NAMES.items():
         add_stock(stock, name)
@@ -81,7 +92,10 @@ def test_the_page_leads_with_the_record_then_the_holdings_then_the_candidates(
     view = page.locator("#view-technical")
     expect(view.locator("h1")).to_have_text("技術選股")
     expect(view.locator(".lead")).to_contain_text("研究紀錄，不是投資建議")
-    expect(view.locator(".section > h2")).to_have_text(["成績", "持有中", "候選清單"])
+    day, trade = md(days[-1]), md(after(days[-1]))
+    expect(view.locator(".section > h2")).to_have_text(
+        [f"下一個交易日：{day} 收盤的資料，{trade} 開盤用", "成績", "持有中", "候選清單"]
+    )
     expect(page.locator('[data-nav="technical"]')).to_have_attribute("aria-current", "page")
     expect(page.locator(".t-banner, .backfilled, .error")).to_have_count(0)
     expect(page.locator(".t-list-day")).to_have_text(
@@ -508,6 +522,8 @@ def answer(page: Page, **data: object) -> None:
         "scored_count": None,
         "backfilled": None,
         "model": None,
+        "plan": None,
+        "compared": None,
         "candidates": [],
         "holdings": [],
         "full_only": [],

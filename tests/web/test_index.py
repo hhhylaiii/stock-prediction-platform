@@ -22,6 +22,7 @@ ASSETS = (
     "web/chart.js",
     "web/prefs.js",
     "web/technical-charts.js",
+    "web/technical-next.js",
     "web/technical.js",
     "web/vendor/klinecharts-10.1.1.min.js",
 )
