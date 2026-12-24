@@ -1,7 +1,7 @@
 """Continuous holding books, next-open trades, costs on trades (holding-shadow-prereg.md)."""
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from enum import StrEnum
 
@@ -105,6 +105,14 @@ class Day:
     close_ratio: Matrix
     intraday: Matrix
     settle: Mask
+
+
+@dataclass(frozen=True)
+class Fills:
+    """Adjusted prices an open buys and sells at once slippage counts; the open itself without."""
+
+    bought: Matrix
+    sold: Matrix
 
 
 @dataclass(frozen=True)
@@ -225,6 +233,14 @@ def _day(market: Market, pct: Matrix, marks: Matrix, traded: Mask, settles: Mask
     return trade_day(market, (score, pct[t - 1], scored), marks, traded, settles, t)
 
 
+def _slipped(day: Day, market: Market, marks: Matrix, fills: Fills, t: int) -> Day:
+    return replace(
+        day,
+        open_ratio=_ratio(fills.sold[t], marks[t - 1]),
+        intraday=_ratio(market.closes[t], fills.bought[t]),
+    )
+
+
 def _actions(market: Market, t: int, moves: Moves, values: Matrix) -> list[tuple[object, ...]]:
     found = [
         (BUY, moves.bought, moves.entered),
@@ -247,7 +263,11 @@ def _actions(market: Market, t: int, moves: Moves, values: Matrix) -> list[tuple
 
 
 def simulate(
-    market: Market, rule: Rule, costs: Costs = FULL_COSTS, settle: Settle = Settle.LIVE
+    market: Market,
+    rule: Rule,
+    costs: Costs = FULL_COSTS,
+    settle: Settle = Settle.LIVE,
+    fills: Fills | None = None,
 ) -> Book:
     """Daily book from the first scored signal day at value 1.0, cash only, through the last day."""
     pct = percentiles(market.score, market.in_universe)
@@ -260,6 +280,8 @@ def simulate(
     started = -1
     for t in range(1, len(market.days)):
         day = _day(market, pct, marks, traded, settles, t)
+        if fills is not None:
+            day = _slipped(day, market, marks, fills, t)
         if started < 0 and day.scored.any():
             started = t
             rows.append((market.days[t - 1], 1.0, 1.0, 0.0, 0.0, 0))

@@ -10,7 +10,7 @@ import pandas as pd
 import pyarrow.parquet as pq
 
 from apps.market.calendar import TradingDays
-from apps.market.models import IndexDaily, IndexId, StockMaster
+from apps.market.models import DailyPrice, IndexDaily, IndexId, StockMaster
 from apps.research.holding import Market, Mask, Matrix, Rule
 from apps.research.holdout import SPEC_HOLDOUT_START
 from apps.research.lgbm_runs import MODEL
@@ -157,6 +157,16 @@ def load_market(
         delisted=_delisted(days, stocks),
         limit_down_open=_flags(prices, "limit_down_open", days, stocks),
     )
+
+
+def raw_opens(market: Market) -> Matrix:
+    """Unadjusted opens on the market's grid; NaN without a bar."""
+    days, stocks = market.days, market.stocks
+    rows = DailyPrice.objects.filter(
+        stock_id__in=stocks, date__range=(days[0], days[-1]), open__isnull=False
+    ).values_list(*KEYS, "open")
+    frame = pd.DataFrame(list(rows), columns=[*KEYS, "open"]).astype({"open": "float64"})
+    return _wide(frame, "open", days, stocks).to_numpy(dtype=np.float64)
 
 
 def index_levels(start: date, end: date) -> pd.Series:

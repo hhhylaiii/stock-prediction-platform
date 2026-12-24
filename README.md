@@ -54,6 +54,7 @@ Run `uv run python manage.py <command> -h` for the full options of any command.
 | Rebuild labels and features | `build_labels --start 2010-01-01`, `build_features --start 2010-01-01` (without a range, the last 60 days are rebuilt) |
 | Train and evaluate | `train --model lightgbm --scope rank --run-key <key>`, `evaluate_rank --run-key <key>`, `ic_report --run-key <key>` |
 | After-the-fact monitoring | `monitor --date 2026-11-06` |
+| Technical books beside H70/N30 begun the same day (read-only) | `technical_report` |
 | Phase 5 acceptance report | `phase5_report --out <dir>` |
 
 Every API endpoint is a read-only GET and responds with `{"success", "data", "error", "meta"}`: `/api/status`, `/api/predictions` (`?ordering=` sorts by a shown column; see [docs/api.md](docs/api.md)), `/api/stocks?q=<code or name>` (at most 20 results), `/api/stocks/<code>` (plus `/prices`, `/bars`, `/chips`, `/holders`, `/events`, `/predictions`, `/features`, `/history`, `/technical`), `/api/models`, `/api/models/ic-monthly`, `/api/holding` (the holding rule's main book; see [docs/api.md](docs/api.md)), `/api/technical/signals` and `/api/technical/performance` (the technical list and its two books), `/api/indices/<TAIEX or TPEX>/closes`, `/api/etl/runs`, `/api/data-quality` (plus `/corrections`).
