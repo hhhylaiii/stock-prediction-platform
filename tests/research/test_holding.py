@@ -16,6 +16,7 @@ from apps.research.holding import (
     STUCK,
     Book,
     Costs,
+    Fills,
     Market,
     Matrix,
     Rule,
@@ -445,3 +446,29 @@ def test_rules_parse_their_exit_percentile(
 def test_unknown_rules_and_empty_books_are_refused(name: str, slots: int) -> None:
     with pytest.raises(ValueError, match=r"rule must look like|at least one slot"):
         Rule.parse(name, slots)
+
+
+def test_slippage_buys_and_sells_at_its_own_prices_and_leaves_the_close_alone() -> None:
+    opens = np.array([[10.0, 20.0], [10.0, 20.0], [12.0, 20.0]])
+    closes = np.array([[10.0, 20.0], [11.0, 20.0], [12.0, 21.0]])
+    score = np.array([[2.0, 1.0], [1.0, 2.0], [1.0, 2.0]])
+    fills = Fills(bought=opens + 0.05, sold=opens - 0.05)
+
+    book = simulate(market(opens, closes, score), Rule(0.7, 1), NO_COSTS, fills=fills)
+
+    first = 11 / 10.05
+    second = first * 11.95 / 11
+    assert book.daily["value"].tolist() == pytest.approx([1.0, first, second * 21 / 20.05])
+    assert book.daily["traded"].tolist() == pytest.approx([0.0, 1.0, 2 * second])
+
+
+def test_a_stuck_exit_settled_at_its_last_close_pays_no_slippage() -> None:
+    opens = np.array([[10.0, 20.0], [10.0, 20.0], [NAN, 20.0], [NAN, 20.0]])
+    score = np.array([[2.0, 1.0], [NAN, 2.0], [NAN, 2.0], [NAN, 2.0]])
+    fills = Fills(bought=opens + 0.05, sold=opens - 0.05)
+    grid = market(opens, opens, score, delisted=[2, 4])
+
+    book = simulate(grid, Rule(0.7, 1), NO_COSTS, fills=fills)
+
+    settled = book.actions[book.actions["action"] == SETTLE]
+    assert settled["amount"].tolist() == pytest.approx([10 / 10.05])
