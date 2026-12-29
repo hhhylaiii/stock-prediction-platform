@@ -185,7 +185,7 @@ def test_margin_reads_the_table_under_its_old_and_new_title(
     adapter: TpexAdapter, load_fixture: Callable[[str], Any], title: str
 ) -> None:
     """TPEx dropped 上櫃股票 from the title on 2026-12-29."""
-    payload = copy.deepcopy(load_fixture(DATASETS["margin"][2]))
+    payload = load_fixture(DATASETS["margin"][2])
     payload["tables"][0]["title"] = title
     responses.post(DATASETS["margin"][0], json=payload)
     rows = _load(adapter, "margin")
@@ -440,8 +440,9 @@ def test_previous_day_answer_means_not_published_yet(
         ("sbl", lambda t: t["fields"].__setitem__(12, "餘額"), "fields"),
         ("margin", lambda t: t["fields"].__setitem__(6, "融資餘額"), "資餘額"),
         ("margin", lambda t: t["data"].append(copy.deepcopy(t["data"][0])), "rows"),
+        ("margin", lambda t: t.__setitem__("title", "信用額度總量管制餘額表"), "no table titled"),
     ],
-    ids=["insti-short", "sbl-renamed", "margin-renamed", "margin-total"],
+    ids=["insti-short", "sbl-renamed", "margin-renamed", "margin-total", "margin-other-table"],
 )
 def test_layout_change_is_a_schema_change_and_keeps_raw(
     adapter: TpexAdapter,
